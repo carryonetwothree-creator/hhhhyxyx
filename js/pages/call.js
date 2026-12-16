@@ -1,0 +1,196 @@
+/**
+ * call.js — WebRTC 语音/视频通话（对齐 CallScreen.kt + RtcManager.kt）
+ * 信令经 /ws/chat 转发，与 Android 端互通：
+ *   呼叫: call_invite {to, mode:'voice'|'video', accept:false}
+ *   应答: call_answer {to, mode, accept:true/false}
+ *   挂断: call_hangup {to, mode}
+ *   SDP/ICE: rtc_signal {to, data:{kind:'offer'|'answer'|'candidate', sdp, sdpMid, sdpMLineIndex}}
+ * 服务端转发时补 from 字段。
+ *
+ * iOS PWA 限制（风险已知）：切后台/锁屏后 WebRTC 与 WebSocket 可能被系统挂起，通话不稳定。
+ */
+import { h, toast, header, avatar } from '../ui.js';
+import { api } from '../api.js';
+import { Session } from '../config.js';
+import { chatSocket } from '../ws.js';
+import { router } from '../router.js';
+
+const ICE_FALLBACK = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }
+];
+
+export function renderCall(params = {}) {
+  const peer = params.peer || {};
+  const to = Number(peer.id || 0);
+  const isVideo = !!params.video;
+  const outgoing = !!params.outgoing;
+  const page = h('div', { class: 'call-page' });
+
+  let pc = null, localStream = null, iceConfig = ICE_FALLBACK;
+  let established = false, ended = false, generation = Date.now() % 100000;
+  let localVideo, remoteVideo;
+
+  page.appendChild(header(isVideo ? '视频通话' : '语音通话', () => endCall()));
+  const avEl = avatar(peer.avatarUrl, peer.nickname || '对方', 96);
+  avEl.className = 'call-avatar';
+  page.appendChild(avEl);
+  page.appendChild(h('div', { class: 'call-name' }, peer.remark || peer.nickname || '对方'));
+  const statusEl = h('div', { class: 'call-status' }, outgoing ? '正在呼叫…' : '来电');
+  page.appendChild(statusEl);
+
+  if (isVideo) {
+    remoteVideo = h('video', { id: 'remote-video', autoplay: true, playsinline: true });
+    localVideo = h('video', { id: 'local-video', autoplay: true, playsinline: true, muted: true });
+    page.appendChild(remoteVideo);
+    page.appendChild(localVideo);
+  }
+
+  const actions = h('div', { class: 'call-actions' });
+  const hangupBtn = h('button', { class: 'call-btn hangup', onclick: () => endCall() }, '📵');
+  actions.appendChild(hangupBtn);
+  if (isVideo) actions.appendChild(h('button', { class: 'call-btn', onclick: toggleCamera }, '📷'));
+  page.appendChild(actions);
+
+  function setStatus(t) { if (statusEl) statusEl.textContent = t; }
+
+  async function ensureIce() {
+    try {
+      const cfg = await api.turnConfig();
+      if (cfg && cfg.enabled && cfg.urls && cfg.urls.length) {
+        iceConfig = [{ urls: cfg.urls, username: cfg.username, credential: cfg.credential }];
+      }
+    } catch (e) {}
+  }
+
+  async function initPeer() {
+    await ensureIce();
+    pc = new RTCPeerConnection({ iceServers: iceConfig });
+    pc.onicecandidate = e => {
+      if (e.candidate) {
+        chatSocket.signal('rtc_signal', to, {
+          kind: 'candidate', sdpMid: e.candidate.sdpMid,
+          sdpMLineIndex: e.candidate.sdpMLineIndex, sdp: e.candidate.sdp
+        });
+      }
+    };
+    pc.ontrack = e => {
+      if (remoteVideo && e.streams && e.streams[0]) { remoteVideo.srcObject = e.streams[0]; }
+      else if (e.streams && e.streams[0]) {
+        // 语音通话：用隐藏 audio 播放远端流
+        let a = document.getElementById('remote-audio');
+        if (!a) { a = document.createElement('audio'); a.id = 'remote-audio'; a.autoplay = true; document.body.appendChild(a); }
+        a.srcObject = e.streams[0];
+      }
+      if (!established) { established = true; setStatus('通话中'); }
+    };
+    pc.onconnectionstatechange = () => {
+      if (!pc) return;
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') setStatus('连接中断，正在重试…');
+    };
+
+    if (isVideo) {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      if (localVideo) localVideo.srcObject = localStream;
+    } else {
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+    localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+  }
+
+  async function makeOffer() {
+    await initPeer();
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    chatSocket.signal('rtc_signal', to, { kind: 'offer', sdp: offer.sdp });
+  }
+
+  async function handleSignal(obj) {
+    if (ended) return;
+    const from = Number(obj.from || 0);
+    if (from !== to) return; // 防串话：只认对方
+    const data = obj.data || {};
+    const kind = data.kind;
+    try {
+      if (kind === 'offer') {
+        if (!pc) await initPeer();
+        await pc.setRemoteDescription({ type: 'offer', sdp: data.sdp });
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        chatSocket.signal('rtc_signal', to, { kind: 'answer', sdp: answer.sdp });
+        setStatus('通话中');
+      } else if (kind === 'answer') {
+        if (pc) await pc.setRemoteDescription({ type: 'answer', sdp: data.sdp });
+      } else if (kind === 'candidate') {
+        if (pc && data.sdp) {
+          await pc.addIceCandidate({ candidate: data.sdp, sdpMid: data.sdpMid, sdpMLineIndex: data.sdpMLineIndex }).catch(() => {});
+        }
+      }
+    } catch (e) { console.error('RTC signal error', e); }
+  }
+
+  // 订阅信令（来电应答/挂断/SDP）
+  const onSignal = obj => {
+    if (ended) return;
+    const from = Number(obj.from || 0);
+    if (from !== to) return;
+    if (obj.type === 'rtc_signal') { handleSignal(obj); return; }
+    if (obj.type === 'call_answer') {
+      if (obj.accept === false || obj.accept === 'false') { toast('对方拒绝通话'); endCall(); }
+      else setStatus('对方已接听，正在连接…');
+      return;
+    }
+    if (obj.type === 'call_hangup') { toast('对方已挂断'); endCall(); return; }
+  };
+  chatSocket.on('signals', onSignal);
+
+  function toggleCamera() {
+    if (localStream) {
+      const v = localStream.getVideoTracks();
+      if (v.length) v[0].enabled = !v[0].enabled;
+    }
+  }
+
+  function endCall() {
+    if (ended) return;
+    ended = true;
+    try { chatSocket.signal('call_hangup', to, {}, { mode: isVideo ? 'video' : 'voice' }); } catch (e) {}
+    chatSocket.subs.signals = chatSocket.subs.signals.filter(fn => fn !== onSignal);
+    try { if (pc) pc.close(); } catch (e) {}
+    if (localStream) localStream.getTracks().forEach(t => t.stop());
+    pc = null; localStream = null;
+    // 移除隐藏远端音频
+    const a = document.getElementById('remote-audio'); if (a) a.remove();
+    router.pop();
+  }
+
+  async function start() {
+    try {
+      if (outgoing) {
+        await initPeer();
+        chatSocket.signal('call_invite', to, {}, { mode: isVideo ? 'video' : 'voice' });
+        setStatus('正在呼叫…');
+        // 超时：30 秒无应答自动挂断
+        setTimeout(() => { if (!ended && !established) { toast('对方未接听'); endCall(); } }, 30000);
+      } else {
+        // 作为被叫：等主叫的 offer；若需要主动应答
+        chatSocket.signal('call_answer', to, {}, { mode: isVideo ? 'video' : 'voice', accept: true });
+        setStatus('正在连接…');
+      }
+    } catch (e) {
+      toast('无法访问麦克风/摄像头：' + (e.message || '权限被拒绝'));
+      setTimeout(() => endCall(), 1500);
+    }
+  }
+  start();
+
+  page._cleanup = () => {
+    // 页面被外部移除时静默清理，不重复 pop
+    if (!ended) {
+      ended = true;
+      chatSocket.subs.signals = chatSocket.subs.signals.filter(fn => fn !== onSignal);
+      try { if (pc) pc.close(); } catch (e) {}
+      if (localStream) localStream.getTracks().forEach(t => t.stop());
+    }
+  };
+  return page;
+}
