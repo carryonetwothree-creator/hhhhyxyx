@@ -1,0 +1,231 @@
+/**
+ * moments.js — 动态空间（对齐 MomentScreens.kt）
+ * 功能：匿名发布(文字/图片/视频/语音)、点赞、评论回复、分页加载、删除自己的动态、
+ *       媒体点击才入内存查看(不落盘)。
+ */
+import { h, avatar, clear, toast, header, timePart, promptBox, actionSheet, confirmBox, loading, empty } from '../ui.js';
+import { api, unit, silent } from '../api.js';
+import { Session } from '../config.js';
+import { router } from '../router.js';
+import { compressImage, prepareVideo, uploadMedia, VoiceRecorder, openMediaViewer } from '../media.js';
+
+export function renderMoments() {
+  const page = h('div', { class: 'page' });
+  let items = [], pageNo = 0, hasMore = true, loadingMore = false;
+  let tab = 'all'; // all | mine
+
+  page.appendChild(header('动态空间', () => router.pop(),
+    h('button', { class: 'icon-btn', onclick: () => router.navigate('publishMoment') }, '＋')
+  ));
+  page.appendChild(h('div', { class: 'seg', style: { padding: '8px 12px', margin: 0 } },
+    h('button', { class: 'btn primary', id: 'tab-all', onclick: () => switchTab('all') }, '全部动态'),
+    h('button', { class: 'btn ghost', id: 'tab-mine', onclick: () => switchTab('mine') }, '我的动态')
+  ));
+  const listBox = h('div', { id: 'moment-list', style: { flex: 1, overflowY: 'auto' } });
+  page.appendChild(listBox);
+
+  function switchTab(t) {
+    tab = t; page.querySelector('#tab-all').className = 'btn ' + (t === 'all' ? 'primary' : 'ghost');
+    page.querySelector('#tab-mine').className = 'btn ' + (t === 'mine' ? 'primary' : 'ghost');
+    load(true);
+  }
+
+  async function load(reset = false) {
+    if (loadingMore && !reset) return;
+    if (reset) { pageNo = 0; items = []; hasMore = true; }
+    loadingMore = true;
+    if (reset) { clear(listBox); listBox.appendChild(loading()); }
+    const data = await silent(() => tab === 'all' ? api.moments(pageNo, 5) : api.myMoments(pageNo, 50)) || [];
+    const arr = Array.isArray(data) ? data : [];
+    if (reset) { clear(listBox); items = []; }
+    if (!arr.length && pageNo === 0) { listBox.appendChild(empty(tab === 'all' ? '还没有动态，点＋发布第一条吧' : '你还没有发布动态')); hasMore = false; }
+    arr.forEach(m => { items.push(m); listBox.appendChild(buildCard(m)); });
+    pageNo++;
+    hasMore = arr.length >= (tab === 'all' ? 5 : 50);
+    loadingMore = false;
+
+    // 无限滚动
+    if (!listBox._scrollBound) {
+      listBox._scrollBound = true;
+      listBox.addEventListener('scroll', () => {
+        if (hasMore && !loadingMore && listBox.scrollTop + listBox.clientHeight >= listBox.scrollHeight - 80) load(false);
+      });
+    }
+  }
+
+  function buildCard(m) {
+    const card = h('div', { class: 'moment-card' });
+    card.appendChild(h('div', { class: 'moment-head' },
+      avatar(null, m.authorMask || '匿', 36),
+      h('div', { class: 'moment-author' }, m.authorMask || '匿名用户'),
+      h('div', { class: 'moment-time' }, timePart(m.createdAt)),
+      m.mine ? h('button', { class: 'icon-btn', style: { fontSize: '16px', marginLeft: '6px' }, onclick: () => onDelete(m) }, '⋯') : null
+    ));
+    if (m.title) card.appendChild(h('h3', { class: 'moment-title' }, m.title));
+    if (m.content) card.appendChild(h('p', { class: 'moment-content' }, m.content));
+    // 媒体四宫格
+    const media = m.media || [];
+    if (media.length) {
+      const grid = h('div', { class: 'moment-grid' });
+      media.forEach(mm => {
+        const thumb = h('div', { class: 'thumb', onclick: () => openMediaViewer(mm, api) });
+        const url = api.fileUrl(mm.name);
+        if ((mm.type || '').toUpperCase() === 'VIDEO') {
+          const v = h('video', { src: url, muted: true, playsinline: true });
+          v.preload = 'metadata';
+          thumb.appendChild(v);
+          thumb.appendChild(h('span', { style: { position: 'absolute', fontSize: '24px' } }, '▶'));
+        } else if ((mm.type || '').toUpperCase() === 'VOICE') {
+          thumb.style.aspectRatio = 'auto'; thumb.style.height = '48px';
+          thumb.appendChild(h('div', { style: { padding: '12px', textAlign: 'center' } }, '▶ 语音 ' + Math.max(1, Math.round((mm.durationMs || 0) / 1000)) + '″'));
+          thumb.onclick = () => new Audio(url).play().catch(() => toast('播放失败'));
+        } else {
+          thumb.appendChild(h('img', { src: url, loading: 'lazy' }));
+        }
+        grid.appendChild(thumb);
+      });
+      card.appendChild(grid);
+    }
+    // 操作栏
+    const likeSpan = h('span', { class: m.liked ? 'liked' : '', onclick: async () => {
+      const ok = await silent(() => api.likeMoment(m.id));
+      if (ok !== null && ok !== undefined) { m.liked = !!ok; m.likeCount = Math.max(0, (m.likeCount || 0) + (ok ? 1 : -1)); refreshLike(); }
+    } }, (m.liked ? '❤️' : '🤍') + ' ');
+    const likeCountSpan = h('span', {}, String(m.likeCount || 0));
+    likeSpan.appendChild(likeCountSpan);
+    card.appendChild(h('div', { class: 'moment-actions' },
+      likeSpan,
+      h('span', { onclick: () => router.navigate('momentDetail', { moment: m }) }, '💬 ' + (m.commentCount || 0) + ' 评论')
+    ));
+    function refreshLike() {
+      likeSpan.className = m.liked ? 'liked' : '';
+      likeSpan.firstChild.textContent = (m.liked ? '❤️' : '🤍') + ' ';
+      likeCountSpan.textContent = String(m.likeCount || 0);
+    }
+    return card;
+  }
+
+  async function onDelete(m) {
+    const choice = await actionSheet('动态操作', [{ label: '删除这条动态', value: 'delete', danger: true }]);
+    if (choice !== 'delete') return;
+    if (await confirmBox('删除动态', '确定删除？')) {
+      if (await unit(() => api.deleteMoment(m.id))) { toast('已删除'); load(true); }
+    }
+  }
+
+  load(true);
+  return page;
+}
+
+/** 发布动态页 */
+export function renderPublishMoment() {
+  const page = h('div', { class: 'page' });
+  const titleInput = h('input', { class: 'input', placeholder: '标题（可选）' });
+  const contentInput = h('textarea', { rows: 5, placeholder: '分享点什么…（匿名发布）' });
+  const mediaList = [];
+  const mediaBox = h('div', { class: 'moment-grid', style: { marginTop: '12px' } });
+  const recorder = new VoiceRecorder();
+
+  function drawMedia() {
+    clear(mediaBox);
+    mediaList.forEach((mm, i) => {
+      const t = h('div', { class: 'thumb', style: { position: 'relative' } });
+      if (mm.type === 'IMAGE') t.appendChild(h('img', { src: URL.createObjectURL(mm.blob) }));
+      else if (mm.type === 'VIDEO') t.appendChild(h('video', { src: URL.createObjectURL(mm.blob), muted: true, playsinline: true }));
+      else t.appendChild(h('div', { style: { padding: '14px', textAlign: 'center' } }, '🎤 语音'));
+      t.appendChild(h('span', { style: { position: 'absolute', top: '2px', right: '6px', fontSize: '18px', color: '#fff', textShadow: '0 0 4px #000' }, onclick: () => { mediaList.splice(i, 1); drawMedia(); } }, '✕'));
+      mediaBox.appendChild(t);
+    });
+  }
+
+  const fi = h('input', { type: 'file', accept: 'image/*', multiple: true, style: { display: 'none' } });
+  fi.onchange = async () => { for (const f of fi.files) { const blob = await compressImage(f); mediaList.push({ type: 'IMAGE', blob, name: f.name }); } drawMedia(); fi.value = ''; };
+  const vi = h('input', { type: 'file', accept: 'video/*', style: { display: 'none' } });
+  vi.onchange = () => { if (vi.files[0]) { const f = vi.files[0]; mediaList.push({ type: 'VIDEO', blob: f, name: f.name }); drawMedia(); } vi.value = ''; };
+
+  let recording = false;
+  const voiceBtn = h('button', { class: 'btn ghost', style: { flex: 1 }, onclick: async () => {
+    if (!recording) { try { await recorder.start(); recording = true; voiceBtn.textContent = '⏹ 停止录音'; } catch (e) { toast(e.message); } }
+    else { const res = await recorder.stop(); recording = false; voiceBtn.textContent = '🎤 语音'; if (res) { mediaList.push({ type: 'VOICE', blob: res.blob, name: 'voice.' + res.ext, durationMs: res.durationMs }); drawMedia(); } }
+  } }, '🎤 语音');
+
+  const publishBtn = h('button', { class: 'btn primary block', style: { marginTop: '18px' } }, '发布');
+  let busy = false;
+  publishBtn.onclick = async () => {
+    if (busy) return;
+    const content = contentInput.value.trim();
+    const title = titleInput.value.trim();
+    if (!content && !mediaList.length) { toast('写点什么或添加媒体'); return; }
+    busy = true; publishBtn.disabled = true; publishBtn.textContent = '发布中…';
+    try {
+      const media = [];
+      for (const mm of mediaList) {
+        const blob = mm.type === 'IMAGE' ? await compressImage(mm.blob) : mm.blob;
+        const info = await uploadMedia(api, blob, mm.name || 'media', mm.type);
+        media.push({ type: mm.type, name: info.mediaUrl || info.fileName, fileName: info.fileName, fileSize: info.fileSize, durationMs: mm.durationMs || 0 });
+      }
+      await api.publishMoment({ title, content, media });
+      toast('发布成功'); router.pop();
+    } catch (e) { toast(e.message || '发布失败'); busy = false; publishBtn.disabled = false; publishBtn.textContent = '发布'; }
+  };
+
+  page.appendChild(header('发布动态', () => router.pop()));
+  page.appendChild(h('div', { style: { padding: '16px', flex: 1, overflowY: 'auto' } },
+    titleInput, h('div', { style: { height: '10px' } }), contentInput,
+    h('div', { style: { display: 'flex', gap: '10px', marginTop: '10px' } },
+      h('button', { class: 'btn ghost', style: { flex: 1 }, onclick: () => fi.click() }, '🖼 图片'),
+      h('button', { class: 'btn ghost', style: { flex: 1 }, onclick: () => vi.click() }, '🎬 视频'),
+      voiceBtn
+    ),
+    mediaBox,
+    fi, vi,
+    publishBtn,
+    h('p', { style: { fontSize: '12px', color: '#9A8A8A', textAlign: 'center' } }, '动态对所有用户可见，匿名展示')
+  ));
+  return page;
+}
+
+/** 动态详情/评论页 */
+export function renderMomentDetail(params = {}) {
+  const m = params.moment || {};
+  const page = h('div', { class: 'page' });
+  const commentsBox = h('div', { style: { flex: 1, overflowY: 'auto' } });
+  const contentInput = h('textarea', { rows: 2, placeholder: '评论或回复…' });
+  const sendBtn = h('button', { class: 'btn primary', onclick: doComment }, '发送');
+
+  async function loadComments() {
+    clear(commentsBox);
+    const list = await silent(() => api.momentComments(m.id)) || [];
+    if (!list.length) commentsBox.appendChild(empty('暂无评论'));
+    list.forEach(c => {
+      const row = h('div', { class: 'list-row' },
+        avatar(null, c.authorMask || '匿', 36),
+        h('div', { class: 'list-main' },
+          h('div', { class: 'list-title' }, c.authorMask || '匿名用户'),
+          h('div', { class: 'list-sub' }, c.replyToAuthorMask ? ('回复 @' + c.replyToAuthorMask + '：') : '') ,
+          h('div', { style: { fontSize: '14px', marginTop: '2px', wordBreak: 'break-word' } }, c.content || '[媒体]')
+        )
+      );
+      row.addEventListener('click', async () => {
+        const name = await promptBox('回复 ' + (c.authorMask || '用户'), '');
+        if (name !== null) { contentInput.value = '回复：'; contentInput._replyTo = c.id; contentInput.focus(); }
+      });
+      commentsBox.appendChild(row);
+    });
+  }
+  async function doComment() {
+    const content = contentInput.value.trim();
+    if (!content) { toast('请输入评论内容'); return; }
+    sendBtn.disabled = true;
+    const ok = await unit(() => api.commentMoment(m.id, { content, replyToId: contentInput._replyTo || null, media: [] }));
+    if (ok) { contentInput.value = ''; contentInput._replyTo = null; loadComments(); toast('评论成功'); }
+    sendBtn.disabled = false;
+  }
+
+  page.appendChild(header('评论', () => router.pop()));
+  if (m.content) page.appendChild(h('div', { class: 'moment-card' }, h('div', { style: { fontSize: '15px' } }, m.content)));
+  page.appendChild(commentsBox);
+  page.appendChild(h('div', { class: 'input-bar' }, contentInput, sendBtn));
+  loadComments();
+  return page;
+}
