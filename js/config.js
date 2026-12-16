@@ -97,9 +97,19 @@ export const Config = {
     return `${proto}://${location.host}/`;
   },
 
+  /** 是否为 GitHub Pages 静态托管（该域名下没有后端，不能作为 API 地址） */
+  _isStaticHost() {
+    return /(^|\.)github\.io$/i.test(location.hostname);
+  },
+
   _recompute() {
-    // 未自定义 base：用当前 origin
-    if (!this._base) this._base = this.originBase();
+    // 未自定义 base：同源部署时当前 origin 就是后端，可直接用。
+    // 但部署到 GitHub Pages（github.io）时，origin 是静态站、没有后端，
+    // 绝不能当 API 地址兜底——那会把所有请求打到静态站导致全面失败。
+    // 此时保持空，等待 refreshFromBook 从地址簿拿到真实隧道地址。
+    if (!this._base && !this._isStaticHost()) this._base = this.originBase();
+    // 静态站且地址簿暂未读到：base 仍为空，跳过推导，等 refreshFromBook 写入。
+    if (!this._base) return;
     // 确保末尾斜杠
     if (!this._base.endsWith('/')) this._base += '/';
     // 未自定义 ws：从 base 推导 /ws/chat
