@@ -52,6 +52,10 @@ export const Config = {
    */
   async refreshFromBook() {
     if (this.isCustomized()) return false;
+    // 同源部署（非 github.io 静态站）：当前 origin 就是后端，直接用它，不被地址簿覆盖。
+    // 这样从 IPv6 直连地址 / 局域网地址打开时，能保持国内高速线路而不是被切回 Cloudflare。
+    // github.io 静态站没有后端，才必须从地址簿读取。
+    if (!this._isStaticHost() && this._base) return false;
     const sources = [
       { url: SERVER_BOOK_API, api: true },
       { url: SERVER_BOOK_URL, api: false },
