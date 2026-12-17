@@ -14,6 +14,7 @@ import { api } from '../api.js';
 import { Session } from '../config.js';
 import { chatSocket } from '../ws.js';
 import { router } from '../router.js';
+import { store } from '../store.js';
 
 const ICE_FALLBACK = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }
@@ -31,6 +32,8 @@ export function renderCall(params = {}) {
   let pc = null, localStream = null, iceConfig = ICE_FALLBACK;
   let established = false, ended = false, offerSent = false, generation = Date.now() % 100000;
   let localVideo, remoteVideo;
+  // 占用通话位：来电弹窗/呼叫/通话期间一律忙线，防止第二路来电叠加（对齐安卓 callBusy）
+  store._callBusy = true;
 
   page.appendChild(header(isVideo ? '视频通话' : '语音通话', () => endCall()));
   const avEl = avatar(peer.avatarUrl, peer.nickname || '对方', 96);
@@ -169,6 +172,7 @@ export function renderCall(params = {}) {
     try { if (pc) pc.close(); } catch (e) {}
     if (localStream) localStream.getTracks().forEach(t => t.stop());
     pc = null; localStream = null;
+    store._callBusy = false;
     // 移除隐藏远端音频
     const a = document.getElementById('remote-audio'); if (a) a.remove();
     router.pop();
@@ -218,6 +222,7 @@ export function renderCall(params = {}) {
       chatSocket.subs.signals = chatSocket.subs.signals.filter(fn => fn !== onSignal);
       try { if (pc) pc.close(); } catch (e) {}
       if (localStream) localStream.getTracks().forEach(t => t.stop());
+      store._callBusy = false;
     }
   };
   return page;
