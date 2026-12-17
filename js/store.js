@@ -51,3 +51,29 @@ class Store {
 }
 
 export const store = new Store();
+
+/**
+ * 阅后销毁开关：按会话持久化（对齐安卓 DestroyedStore）。
+ * key 形如 destroy:p:<peerNo> / destroy:g:<groupId>。
+ * 开启时间 since 用于只隐藏"开启后产生"的新消息，避免误伤历史。
+ */
+export const DestroyMode = {
+  _key(scope, id) { return 'private_space_destroy_' + scope + '_' + id; },
+  isOn(scope, id) { try { return localStorage.getItem(this._key(scope, id)) === '1'; } catch (e) { return false; } },
+  set(scope, id, on) {
+    try { if (on) localStorage.setItem(this._key(scope, id), '1'); else localStorage.removeItem(this._key(scope, id)); } catch (e) {}
+  },
+  since(scope, id) {
+    const k = this._key(scope, id) + '_since';
+    let v = 0;
+    try { v = Number(localStorage.getItem(k) || 0); } catch (e) {}
+    if (!v || !isFinite(v)) { v = Date.now(); try { localStorage.setItem(k, String(v)); } catch (e) {} }
+    return v;
+  },
+  /** 消息是否在开关开启之后产生（createdAt 兼容 ISO 字符串与毫秒) */
+  isAfterStart(raw, since) {
+    if (!raw) return true;
+    const t = typeof raw === 'number' ? raw : Date.parse(String(raw).replace(' ', 'T'));
+    return !isFinite(t) || t >= since - 1000;
+  }
+};
