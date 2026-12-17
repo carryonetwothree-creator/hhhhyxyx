@@ -21,6 +21,7 @@ export async function onLoginSuccess(auth) {
 }
 
 export async function refreshBaseData() {
+  const reqAt = Date.now();
   const [friends, reqCount, convs, unread, points, blacklist] = await Promise.all([
     api.friends().catch(() => []),
     api.friendRequestCount().catch(() => 0),
@@ -33,10 +34,11 @@ export async function refreshBaseData() {
     friends: friends || [],
     requestCount: Number(reqCount || 0),
     conversations: convs || [],
-    unread: unread || {},
     points: Number(points || 10000),
     blacklist: blacklist || []
   });
+  // 未读单独合并：避免"刚已读的会话数字被旧快照复活"
+  store.mergeUnread(unread, reqAt);
 }
 
 export function renderLogin() {
