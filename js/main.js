@@ -128,8 +128,14 @@ chatSocket.on('events', evt => {
 // 游戏邀请：全局弹窗（与 Android 的 game_invite 一致）
 chatSocket.on('events', async evt => {
   if (!evt.startsWith('game_invite:')) return;
-  const roomNo = evt.slice('game_invite:'.length);
-  const fromName = '好友';
+  // 后端格式：game_invite:<6位房间号>:<邀请人昵称>（昵称由用户填写，可能含冒号）。
+  // 历史 BUG：直接 slice 整段当房间号，导致点"进入房间"时 joinGameRoom("ABC123:张三") 必定失败。
+  // 与安卓 AppViewModel 的 split(":", limit=3) 对齐：第 2 段=房间号，剩余整体=昵称。
+  const rest = evt.slice('game_invite:'.length);
+  const sep = rest.indexOf(':');
+  const roomNo = (sep < 0 ? rest : rest.slice(0, sep)).trim();
+  const fromName = (sep < 0 ? '' : rest.slice(sep + 1)) || '好友';
+  if (roomNo.length !== 6) return; // 房间号为 6 位（与安卓 no.length==6 对齐），异常格式忽略
   const ok = await confirmBox('麻将邀请', fromName + ' 邀请你加入房间 ' + roomNo, { okText: '进入房间' });
   if (ok) {
     if (await import('./api.js').then(m => m.unit(() => m.api.joinGameRoom(roomNo)))) {
