@@ -21,7 +21,9 @@ const ICE_FALLBACK = [
 
 export function renderCall(params = {}) {
   const peer = params.peer || {};
-  const to = Number(peer.id || 0);
+  // 历史 BUG：chat.js 进入聊天页时只传了 userNo 没传 id，导致这里 to=0，呼叫/offer 被服务端静默丢弃。
+  // 服务端会话列表已返回 peerId，正常路径 peer.id 会有值；这里再加兜底：缺 id 时用 userNo 解析真实 uid。
+  let to = Number(peer.id || 0);
   const isVideo = !!params.video;
   const outgoing = !!params.outgoing;
   const page = h('div', { class: 'call-page' });
@@ -172,8 +174,25 @@ export function renderCall(params = {}) {
     router.pop();
   }
 
+  /** 兜底解析对端 uid：peer.id 缺失时用 userNo 查真实用户（对齐服务端会话列表的 peerId 机制） */
+  async function resolveTo() {
+    if (to > 0) return;
+    const no = String(peer.userNo || '').trim();
+    if (!no) return;
+    try {
+      const u = await api.findByNo(no);
+      if (u && Number(u.id) > 0) to = Number(u.id);
+    } catch (e) {}
+  }
+
   async function start() {
     try {
+      await resolveTo();
+      if (!to) {
+        toast('无法识别对方，请从好友列表重新发起通话');
+        setTimeout(() => endCall(), 1500);
+        return;
+      }
       if (outgoing) {
         await initPeer();
         chatSocket.signal('call_invite', to, {}, { mode: isVideo ? 'video' : 'voice' });
