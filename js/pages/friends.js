@@ -25,7 +25,12 @@ export function renderFriends() {
     page.appendChild(header('好友', () => router.pop(),
       tab === 'chats'
         ? h('button', { class: 'icon-btn', style: { fontSize: '13px' }, onclick: async () => {
-            if (await unit(() => api.markAllRead())) { toast('已全部标为已读'); await refreshBaseData(); draw(); }
+            if (await unit(() => api.markAllRead())) {
+              // 全部已读：即时清本地未读并对当前所有 key 立墓碑，防止旧快照复活
+              Object.keys(store.get('unread') || {}).forEach(k => store.markUnreadRead(k));
+              store.set('unread', {});
+              toast('已全部标为已读'); await refreshBaseData(); draw();
+            }
             else toast('操作失败');
           } }, '全部已读')
         : h('button', { class: 'icon-btn', onclick: () => router.navigate('addFriend') }, '+')
@@ -110,6 +115,7 @@ export function renderFriends() {
         )
       );
       row.addEventListener('click', async () => {
+        store.markUnreadRead('p:' + String(c.peerNo || '').trim().toLowerCase());
         await unit(() => api.markRead({ convKey: 'p:' + c.peerNo }));
         // 服务端会话列表专门返回了 peerId（安卓据此呼叫），PWA 也必须带上，否则通话 to=0
         router.navigate('chat', { peer: { id: c.peerId, userNo: c.peerNo, nickname: c.peerNickname, avatarUrl: c.peerAvatar } });
