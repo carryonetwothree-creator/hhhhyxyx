@@ -57,7 +57,8 @@ export function renderFriends() {
         ),
         h('button', { class: 'icon-btn', style: { fontSize: '18px' }, onclick: e => { e.stopPropagation(); friendMenu(f); } }, '···')
       );
-      row.addEventListener('click', () => router.navigate('chat', { peer: { userNo: f.userNo, nickname: f.remark || f.nickname, avatarUrl: f.avatarUrl } }));
+      // 必须带 id(uid)：聊天页发起语音/视频通话时 call.js 用它作为信令 to，缺 id 会导致 to=0 呼叫被丢弃
+      row.addEventListener('click', () => router.navigate('chat', { peer: { id: f.id, userNo: f.userNo, nickname: f.remark || f.nickname, avatarUrl: f.avatarUrl } }));
       body.appendChild(row);
     });
   }
@@ -110,7 +111,8 @@ export function renderFriends() {
       );
       row.addEventListener('click', async () => {
         await unit(() => api.markRead({ convKey: 'p:' + c.peerNo }));
-        router.navigate('chat', { peer: { userNo: c.peerNo, nickname: c.peerNickname, avatarUrl: c.peerAvatar } });
+        // 服务端会话列表专门返回了 peerId（安卓据此呼叫），PWA 也必须带上，否则通话 to=0
+        router.navigate('chat', { peer: { id: c.peerId, userNo: c.peerNo, nickname: c.peerNickname, avatarUrl: c.peerAvatar } });
       });
       body.appendChild(row);
     });
