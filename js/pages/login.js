@@ -87,7 +87,8 @@ export function renderLogin() {
     ];
     if (!isLogin) {
       nicknameInput = h('input', { class: 'input', type: 'text', placeholder: '昵称' });
-      genderSel = h('select', { class: 'input' }, h('option', { value: '女' }, '女'), h('option', { value: '男' }, '男'));
+      // 显示中文，提交后端枚举值 MALE/FEMALE（与 RegisterScreen.kt 一致）
+      genderSel = h('select', { class: 'input' }, h('option', { value: 'FEMALE' }, '女'), h('option', { value: 'MALE' }, '男'));
       cardChildren.push(h('label', { class: 'field' }, '昵称'), nicknameInput, h('label', { class: 'field' }, '性别'), genderSel);
     }
     cardChildren.push(submitBtn);
