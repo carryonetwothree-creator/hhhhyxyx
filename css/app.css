@@ -49,16 +49,55 @@ label.field{display:block;margin:12px 0 4px;font-size:13px;color:var(--text-soft
 .auth-card{background:#fff;border-radius:24px;padding:22px 20px;box-shadow:var(--shadow)}
 .auth-switch{text-align:center;margin-top:18px;color:var(--pink-deep);font-size:14px;cursor:pointer}
 
-/* ===== 首页四宫格 ===== */
-.home-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:20px}
-.home-tile{aspect-ratio:1;border-radius:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;box-shadow:var(--shadow);cursor:pointer;border:none;font-family:inherit;transition:.15s}
-.home-tile:active{transform:scale(.96)}
-.home-tile .emoji{font-size:44px}
-.home-tile .label{font-size:17px;font-weight:700}
-.home-tile.t1{background:var(--pink-soft)} .home-tile.t2{background:var(--mint-soft)}
-.home-tile.t3{background:var(--lavender-soft)} .home-tile.t4{background:#FFF3D6}
-.home-badge{position:absolute;top:10px;right:14px;background:var(--danger);color:#fff;border-radius:12px;min-width:20px;height:20px;font-size:12px;display:flex;align-items:center;justify-content:center;padding:0 5px}
-.tile-wrap{position:relative}
+/* ===== 首页（对齐安卓 HomeScreen：柔和背景 + 2x2 大卡片 + 宠物） ===== */
+.home-page{
+  background:linear-gradient(165deg,#FFF9F2 0%,#FFF1F6 55%,#F3ECFC 100%);
+  /* 减去底部导航空间，避免积分胶囊被 Tab 栏遮挡（#app.with-tabbar 另有 64px padding） */
+  min-height:calc(100vh - 64px - var(--safe-bottom));
+  min-height:calc(100dvh - 64px - var(--safe-bottom));
+  padding:calc(20px + var(--safe-top)) 20px 20px;
+  gap:0;
+}
+.home-head{display:flex;align-items:center;gap:12px;padding:4px 2px 8px}
+.home-head .avatar{width:52px;height:52px;font-size:20px;box-shadow:var(--shadow)}
+.home-head-info{flex:1;min-width:0}
+.home-hello{font-size:20px;font-weight:800;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-userno{
+  display:inline-flex;align-items:center;gap:8px;margin-top:2px;padding:0;border:none;background:transparent;
+  font-size:12px;color:var(--text-soft);cursor:pointer;font-family:inherit;max-width:100%;
+}
+.home-userno > span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-userno .copy-hint{color:var(--pink-deep);font-size:10px;flex-shrink:0}
+.pet-svg{display:inline-block;line-height:0;animation:petFloat 2.4s ease-in-out infinite}
+.pet-svg svg{width:100%;height:100%;display:block}
+@keyframes petFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+.home-head-pet{width:60px;height:60px;flex-shrink:0}
+.home-section-title{margin:14px 2px 14px}
+.hst-main{font-size:17px;font-weight:800;color:var(--text)}
+.hst-sub{font-size:12px;color:var(--text-soft);margin-top:2px}
+.home-cards{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:16px;flex:1;min-height:300px}
+.home-card{
+  position:relative;border:none;border-radius:30px;background:#fff;box-shadow:var(--shadow);
+  padding:16px;cursor:pointer;font-family:inherit;text-align:left;overflow:hidden;
+  display:flex;align-items:flex-end;min-height:140px;transition:transform .15s,box-shadow .15s;
+}
+.home-card:active{transform:scale(.97)}
+.home-card-pet{position:absolute;top:12px;right:12px;width:72px;height:72px;border-radius:24px;overflow:hidden}
+.home-card-body{position:relative;z-index:1}
+.home-card-ico{width:40px;height:40px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:21px;margin-bottom:10px}
+.home-card-title{font-size:19px;font-weight:800;color:var(--text)}
+.home-card-sub{font-size:11px;color:var(--text-soft);margin-top:2px}
+.tone-pink .home-card-ico{background:var(--pink-soft)} .tone-pink .home-card-pet{background:var(--pink-soft)}
+.tone-lavender .home-card-ico{background:var(--lavender-soft)} .tone-lavender .home-card-pet{background:var(--lavender-soft)}
+.tone-mint .home-card-ico{background:var(--mint-soft)} .tone-mint .home-card-pet{background:var(--mint-soft)}
+.tone-butter .home-card-ico{background:#FFF0C4} .tone-butter .home-card-pet{background:#FFF0C4}
+.home-card-badge{position:absolute;top:10px;left:10px;z-index:2;background:var(--danger);color:#fff;border-radius:12px;min-width:22px;height:22px;font-size:12px;display:flex;align-items:center;justify-content:center;padding:0 6px}
+.home-points{
+  align-self:center;margin-top:18px;display:inline-flex;align-items:center;gap:8px;
+  background:#fff;border-radius:20px;padding:8px 18px;box-shadow:var(--shadow);
+  font-size:13px;color:var(--text-soft);font-weight:600;
+}
+.home-points-ico{font-size:16px}
 
 /* ===== 列表通用 ===== */
 .list-row{display:flex;align-items:center;gap:12px;padding:12px 14px;background:#fff;border-bottom:1px solid var(--divider);cursor:pointer}
