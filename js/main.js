@@ -106,11 +106,10 @@ chatSocket.on('signals', async obj => {
   if (obj.type !== 'call_invite') return;
   const fromUid = Number(obj.from || 0);
   const mode = obj.mode || 'voice';
-  const fromNo = '';
   const fromName = '好友';
-  // 从好友列表找回昵称/头像
-  const f = (store.get('friends') || []).find(x => String(x.userNo) === String(fromNo));
-  const peer = { id: fromUid, userNo: fromNo, nickname: f?.remark || f?.nickname || fromName, avatarUrl: f?.avatarUrl };
+  // 后端信令只带 from=调用方 uid；FriendVO.id 即 uid，用 id 匹配才能显示真实昵称/头像
+  const f = (store.get('friends') || []).find(x => String(x.id) === String(fromUid));
+  const peer = { id: fromUid, userNo: f?.userNo || '', nickname: f?.remark || f?.nickname || fromName, avatarUrl: f?.avatarUrl };
   const accept = await confirmBox(mode === 'video' ? '视频来电' : '语音来电', (peer.nickname || '好友') + ' 邀请你通话', { okText: '接听' });
   if (accept) router.navigate('call', { peer, video: mode === 'video', outgoing: false });
   else chatSocket.signal('call_hangup', fromUid, {}, { mode });
