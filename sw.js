@@ -11,12 +11,12 @@
  *
  * 升级提示：改动本文件任意内容即会触发浏览器更新 SW；activate 会清理旧版本缓存。
  */
-const CACHE = 'private-space-shell-v6';
+const CACHE = 'private-space-shell-v7';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './css/app.css',
   './js/main.js', './js/config.js', './js/api.js', './js/ws.js',
-  './js/ui.js', './js/store.js', './js/router.js', './js/media.js', './js/gamevoice.js',
+  './js/ui.js', './js/store.js', './js/router.js', './js/media.js', './js/gamevoice.js', './js/pet.js',
   './js/pages/login.js', './js/pages/home.js', './js/pages/friends.js',
   './js/pages/chat.js', './js/pages/group.js', './js/pages/moments.js',
   './js/pages/game.js', './js/pages/call.js', './js/pages/settings.js',
