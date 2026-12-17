@@ -23,7 +23,12 @@ export function renderFriends() {
       ['blacklist', '黑名单']
     ];
     page.appendChild(header('好友', () => router.pop(),
-      h('button', { class: 'icon-btn', onclick: () => router.navigate('addFriend') }, '+')
+      tab === 'chats'
+        ? h('button', { class: 'icon-btn', style: { fontSize: '13px' }, onclick: async () => {
+            if (await unit(() => api.markAllRead())) { toast('已全部标为已读'); await refreshBaseData(); draw(); }
+            else toast('操作失败');
+          } }, '全部已读')
+        : h('button', { class: 'icon-btn', onclick: () => router.navigate('addFriend') }, '+')
     ));
     page.appendChild(h('div', { class: 'seg', style: { padding: '8px 12px', margin: 0 } },
       ...tabs.map(([k, label]) => h('button', {
@@ -62,6 +67,7 @@ export function renderFriends() {
       { label: '修改备注', value: 'remark' },
       { label: '语音通话', value: 'voice' },
       { label: '视频通话', value: 'video' },
+      { label: '拉黑好友', value: 'block', danger: true },
       { label: '删除好友', value: 'remove', danger: true }
     ]));
     if (choice === 'remark') {
@@ -71,6 +77,11 @@ export function renderFriends() {
       if (ok) { toast('已保存'); await refreshBaseData(); draw(); } else toast('保存失败');
     } else if (choice === 'voice' || choice === 'video') {
       router.navigate('call', { peer: f, video: choice === 'video', outgoing: true });
+    } else if (choice === 'block') {
+      if (await confirmBox('拉黑好友', '拉黑后将无法互相发送消息与通话，可在黑名单中移出恢复。确定拉黑 ' + (f.remark || f.nickname) + '？')) {
+        const ok = await unit(() => api.blockFriend({ userNo: f.userNo }));
+        if (ok) { toast('已拉黑'); await refreshBaseData(); draw(); } else toast('拉黑失败');
+      }
     } else if (choice === 'remove') {
       if (await confirmBox('删除好友', '确定删除 ' + (f.remark || f.nickname) + '？双方将解除好友关系。')) {
         const ok = await unit(() => api.removeFriend({ userNo: f.userNo }));
