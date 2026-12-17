@@ -8,7 +8,7 @@ import { api, unit, silent } from '../api.js';
 import { Session } from '../config.js';
 import { chatSocket } from '../ws.js';
 import { router } from '../router.js';
-import { store } from '../store.js';
+import { store, DestroyMode } from '../store.js';
 import { compressImage, prepareVideo, uploadMedia, VoiceRecorder, openMediaViewer } from '../media.js';
 import { refreshBaseData } from './login.js';
 
@@ -50,6 +50,9 @@ export function renderGroupChat(params = {}) {
   const myId = Number((Session.user || {}).id || 0);
   let messages = [], destroyedIds = new Set();
   let voiceMode = false, sending = false, muted = false;
+  let destroyMode = DestroyMode.isOn('g', groupId);
+  const DESTROY_TTL = 30; // 群聊 30 秒，与安卓 DestroyedStore.GROUP_DESTROY_MS 一致
+  const destroyTimers = new Map();
   const recorder = new VoiceRecorder();
   let holding = false;
 
@@ -117,6 +120,28 @@ export function renderGroupChat(params = {}) {
     } else toast('撤回失败');
   }
 
+  /** 群消息阅后销毁本地兜底：服务端到点广播 destroy，本地定时器防 WS 偶发丢失 */
+  function scheduleLocalDestroy(msg) {
+    if (!msg) return;
+    const id = Number(msg.id);
+    if (!id || destroyedIds.has(id) || destroyTimers.has(id)) return;
+    if (!DestroyMode.isAfterStart(msg.createdAt, DestroyMode.since('g', groupId))) return;
+    const age = msg.createdAt ? (Date.now() - (typeof msg.createdAt === 'number' ? msg.createdAt : Date.parse(String(msg.createdAt).replace(' ', 'T')))) : 0;
+    const delay = Math.max(1000, DESTROY_TTL * 1000 - (isFinite(age) ? age : 0) + 800);
+    destroyTimers.set(id, setTimeout(() => {
+      destroyedIds.add(id); destroyTimers.delete(id); drawList();
+    }, delay));
+  }
+
+  function afterSentRegisterDestroy(sent) {
+    if (!destroyMode || !sent) return;
+    const id = Number(sent.id);
+    if (!id) return;
+    // 服务端权威定时（不改动任何麻将/游戏规则，仅登记消息销毁时间）
+    unit(() => api.scheduleGroupDestroy(groupId, { messageId: id, ttlSeconds: DESTROY_TTL }));
+    scheduleLocalDestroy(sent);
+  }
+
   async function load() {
     const [list, ids, detail] = await Promise.all([
       silent(() => api.groupHistory(groupId)) || [],
@@ -126,6 +151,7 @@ export function renderGroupChat(params = {}) {
     messages = Array.isArray(list) ? list : [];
     destroyedIds = new Set((ids || []).map(Number));
     if (detail && detail.group) muted = !!detail.group.muted;
+    if (destroyMode) messages.forEach(scheduleLocalDestroy);
     drawList();
     buildInputBar();
     await unit(() => api.markRead({ convKey: 'g:' + groupId }));
@@ -165,8 +191,10 @@ export function renderGroupChat(params = {}) {
     sending = true; sendBtn.disabled = true;
     const toSend = content; textArea.value = ''; autoGrow();
     try {
-      const sent = await api.sendGroup({ groupId, type: 'TEXT', content: toSend });
-      if (sent && !messages.some(m => Number(m.id) === Number(sent.id))) { messages.push(sent); drawList(); }
+      const body = { groupId, type: 'TEXT', content: toSend };
+      if (destroyMode) body.destroyTtlSeconds = DESTROY_TTL;
+      const sent = await api.sendGroup(body);
+      if (sent && !messages.some(m => Number(m.id) === Number(sent.id))) { messages.push(sent); afterSentRegisterDestroy(sent); drawList(); }
     } catch (e) { textArea.value = toSend; autoGrow(); toast(e.message || '发送失败'); }
     finally { sending = false; if (sendBtn) sendBtn.disabled = muted; }
   }
@@ -176,8 +204,10 @@ export function renderGroupChat(params = {}) {
       toast('处理中…');
       const blob = type === 'IMAGE' ? await compressImage(file) : await prepareVideo(file);
       const info = await uploadMedia(api, blob, file.name || 'm', type);
-      const sent = await api.sendGroup({ groupId, type, ...info });
-      if (sent) { messages.push(sent); drawList(); }
+      const body = { groupId, type, ...info };
+      if (destroyMode) body.destroyTtlSeconds = DESTROY_TTL;
+      const sent = await api.sendGroup(body);
+      if (sent) { messages.push(sent); afterSentRegisterDestroy(sent); drawList(); }
     } catch (e) { toast(e.message || '发送失败'); }
   }
 
@@ -193,21 +223,29 @@ export function renderGroupChat(params = {}) {
       try {
         const info = await uploadMedia(api, res.blob, 'voice.' + res.ext, 'VOICE');
         info.durationMs = res.durationMs;
-        const sent = await api.sendGroup({ groupId, type: 'VOICE', ...info });
-        if (sent) { messages.push(sent); drawList(); }
+        const body = { groupId, type: 'VOICE', ...info };
+        if (destroyMode) body.destroyTtlSeconds = DESTROY_TTL;
+        const sent = await api.sendGroup(body);
+        if (sent) { messages.push(sent); afterSentRegisterDestroy(sent); drawList(); }
       } catch (e) { toast(e.message || '发送失败'); }
     });
   }
 
   async function showGroupMenu() {
     const choice = await actionSheet('群聊设置', [
+      { label: destroyMode ? '🔒 关闭阅后销毁' : '🔓 开启阅后销毁（30秒）', value: 'destroy' },
       { label: '查看群资料', value: 'detail' },
       { label: '修改群名', value: 'rename' },
       { label: '添加成员', value: 'add' },
       { label: '退出群聊', value: 'quit', danger: true },
       { label: '解散群聊', value: 'dissolve', danger: true }
     ]);
-    if (choice === 'detail') router.navigate('groupDetail', { groupId, name: groupName });
+    if (choice === 'destroy') {
+      destroyMode = !destroyMode;
+      DestroyMode.set('g', groupId, destroyMode);
+      if (destroyMode) DestroyMode.since('g', groupId);
+      toast(destroyMode ? '群阅后销毁已开启：新消息 30 秒后全体消失' : '群阅后销毁已关闭');
+    } else if (choice === 'detail') router.navigate('groupDetail', { groupId, name: groupName });
     else if (choice === 'rename') {
       const name = await promptBox('修改群名', groupName);
       if (name && name.trim() && await unit(() => api.renameGroup(groupId, { name: name.trim() }))) { toast('已修改'); router.replace('groupChat', { groupId, name: name.trim() }); }
@@ -227,7 +265,9 @@ export function renderGroupChat(params = {}) {
 
   const offIncoming = v => {
     if (!v || Number(v.groupId) !== groupId) return;
-    messages = messages.filter(m => Number(m.id) !== Number(v.id)); messages.push(v); drawList();
+    messages = messages.filter(m => Number(m.id) !== Number(v.id)); messages.push(v);
+    if (destroyMode) scheduleLocalDestroy(v);
+    drawList();
     unit(() => api.markRead({ convKey: 'g:' + groupId })); refreshBaseData();
   };
   const offDestroyed = id => { destroyedIds.add(Number(id)); drawList(); };
@@ -238,6 +278,7 @@ export function renderGroupChat(params = {}) {
   page._cleanup = () => {
     chatSocket.subs.incoming = chatSocket.subs.incoming.filter(fn => fn !== offIncoming);
     chatSocket.subs.destroyed = chatSocket.subs.destroyed.filter(fn => fn !== offDestroyed);
+    destroyTimers.forEach(t => clearTimeout(t)); destroyTimers.clear();
     recorder.cancel();
   };
   return page;
@@ -307,9 +348,17 @@ export function renderGroupDetail(params = {}) {
       const row = h('div', { class: 'list-row' },
         avatar(m.avatarUrl, m.nickname, 40),
         h('div', { class: 'list-main' }, h('div', { class: 'list-title' }, m.nickname + (m.owner ? '（群主）' : '') + (isMe ? '（我）' : ''))),
-        (isOwner && !m.owner && !isMe) ? h('button', { class: 'btn ghost', style: { padding: '6px 10px', fontSize: '12px' }, onclick: async () => {
-          if (await unit(() => api.muteGroupMember(groupId, m.userNo, { muted: !m.muted }))) { toast(m.muted ? '已取消禁言' : '已禁言'); draw(); }
-        } }, m.muted ? '解除禁言' : '禁言') : null
+        (isOwner && !m.owner && !isMe) ? h('div', { style: { display: 'flex', gap: '6px' } },
+          h('button', { class: 'btn ghost', style: { padding: '6px 10px', fontSize: '12px' }, onclick: async () => {
+            if (await unit(() => api.muteGroupMember(groupId, m.userNo, { muted: !m.muted }))) { toast(m.muted ? '已取消禁言' : '已禁言'); draw(); }
+          } }, m.muted ? '解除禁言' : '禁言'),
+          h('button', { class: 'btn danger', style: { padding: '6px 10px', fontSize: '12px' }, onclick: async () => {
+            if (await confirmBox('移出成员', '确定将 ' + m.nickname + ' 移出群聊？')) {
+              if (await unit(() => api.removeGroupMember(groupId, m.userNo))) { toast('已移出'); draw(); }
+              else toast('移出失败');
+            }
+          } }, '移出')
+        ) : null
       );
       memberBox.appendChild(row);
     });
