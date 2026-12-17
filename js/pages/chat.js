@@ -77,6 +77,9 @@ export function renderChat(params = {}) {
       const sec = Math.max(1, Math.round((Number(msg.durationMs) || 0) / 1000));
       bubble.appendChild(h('span', { style: { fontSize: '20px' } }, '▶'), h('span', {}, ' ' + sec + '″ 语音'));
       bubble.onclick = () => { const a = new Audio(api.fileUrl(msg.mediaUrl || msg.fileName)); a.play().catch(() => toast('播放失败')); };
+    } else if (type === 'STICKER') {
+      // 对齐安卓：贴纸以大号 emoji 展示消息内容（content 存的是 emoji 本身）
+      bubble.appendChild(h('span', { style: { fontSize: '40px', lineHeight: '1.2' } }, msg.content || '表情'));
     } else {
       bubble.appendChild(h('span', {}, '[' + typeLabel(type) + ']'));
     }
