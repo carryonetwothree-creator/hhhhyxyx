@@ -122,10 +122,29 @@ chatSocket.on('events', evt => {
   if (FRIEND_EVENTS.some(e => evt === e || evt.startsWith(e + ':'))) {
     refreshBaseData();
     store.refreshBadges();
+  } else if (evt.startsWith('game_join:')) {
+    // 好友进入麻将房间提示：不打断操作，用轻 toast（对齐安卓，不改变游戏规则）
+    const rest = evt.slice('game_join:'.length);
+    const sep = rest.indexOf(':');
+    const from = (sep < 0 ? '' : rest.slice(sep + 1)).trim();
+    if (from) toast(from + ' 进入了麻将房间');
   }
 });
 
+// 全局消息监听：即使不在聊天页，收到新消息也 timely 刷新会话列表与角标。
+// 历史 BUG：PWA 只在聊天页内处理 incoming，离开聊天页后新消息不会刷新未读数，
+// 导致"消息提示不及时"。与安卓 AppViewModel 的全局 ChatSocket.incoming.collect 对齐。
+let lastUnreadRefreshMs = 0;
+chatSocket.on('incoming', () => {
+  const now = Date.now();
+  if (now - lastUnreadRefreshMs < 1200) return; // 1.2 秒节流，避免高频消息刷屏式请求
+  lastUnreadRefreshMs = now;
+  refreshBaseData();
+});
+
 // 游戏邀请：全局弹窗（与 Android 的 game_invite 一致）
+let lastPwaInviteRoom = '', lastPwaInviteAt = 0;
+let pwaInviteOpen = false;
 chatSocket.on('events', async evt => {
   if (!evt.startsWith('game_invite:')) return;
   // 后端格式：game_invite:<6位房间号>:<邀请人昵称>（昵称由用户填写，可能含冒号）。
@@ -136,7 +155,18 @@ chatSocket.on('events', async evt => {
   const roomNo = (sep < 0 ? rest : rest.slice(0, sep)).trim();
   const fromName = (sep < 0 ? '' : rest.slice(sep + 1)) || '好友';
   if (roomNo.length !== 6) return; // 房间号为 6 位（与安卓 no.length==6 对齐），异常格式忽略
-  const ok = await confirmBox('麻将邀请', fromName + ' 邀请你加入房间 ' + roomNo, { okText: '进入房间' });
+  // 与安卓 onGameInvite 对齐：3 秒内同房间重复推送只弹一次；且同时只允许一个邀请弹窗
+  const now = Date.now();
+  if (pwaInviteOpen) return;
+  if (roomNo === lastPwaInviteRoom && now - lastPwaInviteAt < 3000) return;
+  lastPwaInviteRoom = roomNo; lastPwaInviteAt = now;
+  pwaInviteOpen = true;
+  let ok = false;
+  try {
+    ok = await confirmBox('麻将邀请', fromName + ' 邀请你加入房间 ' + roomNo, { okText: '进入房间' });
+  } finally {
+    pwaInviteOpen = false;
+  }
   if (ok) {
     if (await import('./api.js').then(m => m.unit(() => m.api.joinGameRoom(roomNo)))) {
       router.navigate('room', { roomNo });
@@ -145,17 +175,34 @@ chatSocket.on('events', async evt => {
 });
 
 // 来电：全局弹窗（语音/视频）
+let pwaCallPromptOpen = false;
 chatSocket.on('signals', async obj => {
   if (obj.type !== 'call_invite') return;
   const fromUid = Number(obj.from || 0);
   const mode = obj.mode || 'voice';
+  // 忙线保护（对齐安卓 callBusy）：通话中/来电弹窗中/正发起呼叫时，第二路来电直接拒接，
+  // 避免两个 confirmBox 叠加、两个 call 页互相踩踏单例 RTCPeerConnection。
+  if (store._callBusy || pwaCallPromptOpen) {
+    chatSocket.signal('call_hangup', fromUid, {}, { mode });
+    return;
+  }
   const fromName = '好友';
   // 后端信令只带 from=调用方 uid；FriendVO.id 即 uid，用 id 匹配才能显示真实昵称/头像
   const f = (store.get('friends') || []).find(x => String(x.id) === String(fromUid));
   const peer = { id: fromUid, userNo: f?.userNo || '', nickname: f?.remark || f?.nickname || fromName, avatarUrl: f?.avatarUrl };
-  const accept = await confirmBox(mode === 'video' ? '视频来电' : '语音来电', (peer.nickname || '好友') + ' 邀请你通话', { okText: '接听' });
+  pwaCallPromptOpen = true;
+  store._callBusy = true;
+  let accept = false;
+  try {
+    accept = await confirmBox(mode === 'video' ? '视频来电' : '语音来电', (peer.nickname || '好友') + ' 邀请你通话', { okText: '接听' });
+  } finally {
+    pwaCallPromptOpen = false;
+  }
   if (accept) router.navigate('call', { peer, video: mode === 'video', outgoing: false });
-  else chatSocket.signal('call_hangup', fromUid, {}, { mode });
+  else {
+    store._callBusy = false;
+    chatSocket.signal('call_hangup', fromUid, {}, { mode });
+  }
 });
 
 // 游戏 WS 事件 — 各页面自行订阅并拉权威状态，这里仅做兜底刷新积分
