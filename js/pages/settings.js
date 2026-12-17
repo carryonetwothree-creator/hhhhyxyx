@@ -121,9 +121,10 @@ export function renderEditProfile() {
   const user = Session.user || {};
   const nickInput = h('input', { class: 'input', value: user.nickname || '', placeholder: '昵称' });
   const avatarInput = h('input', { class: 'input', type: 'url', value: user.avatarUrl || '', placeholder: '头像图片地址（可选）' });
+  // 后端返回枚举值 MALE/FEMALE，兼容历史中文值；提交仍用枚举值
   const genderSel = h('select', { class: 'input' },
-    h('option', { value: '女', selected: user.gender === '女' }, '女'),
-    h('option', { value: '男', selected: user.gender === '男' }, '男')
+    h('option', { value: 'FEMALE', selected: user.gender === 'FEMALE' || user.gender === '女' }, '女'),
+    h('option', { value: 'MALE', selected: user.gender === 'MALE' || user.gender === '男' }, '男')
   );
   const saveBtn = h('button', { class: 'btn primary block', style: { marginTop: '18px' } }, '保存');
   let busy = false;
