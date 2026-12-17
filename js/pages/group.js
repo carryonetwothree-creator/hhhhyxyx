@@ -157,6 +157,7 @@ export function renderGroupChat(params = {}) {
     if (destroyMode) messages.forEach(scheduleLocalDestroy);
     drawList();
     buildInputBar();
+    store.markUnreadRead('g:' + groupId);
     await unit(() => api.markRead({ convKey: 'g:' + groupId }));
     refreshBaseData();
   }
@@ -271,6 +272,7 @@ export function renderGroupChat(params = {}) {
     messages = messages.filter(m => Number(m.id) !== Number(v.id)); messages.push(v);
     if (destroyMode) scheduleLocalDestroy(v);
     drawList();
+    store.markUnreadRead('g:' + groupId);
     unit(() => api.markRead({ convKey: 'g:' + groupId })); refreshBaseData();
   };
   const offDestroyed = id => { destroyedIds.add(Number(id)); drawList(); };
