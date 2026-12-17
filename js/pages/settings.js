@@ -8,6 +8,7 @@ import { api, unit } from '../api.js';
 import { store } from '../store.js';
 import { router } from '../router.js';
 import { disconnectAll } from '../ws.js';
+import { compressImage, uploadMedia } from '../media.js';
 
 export function renderSettings(params = {}) {
   const page = h('div', { class: 'page' });
@@ -118,9 +119,45 @@ export function renderSettings(params = {}) {
 /** 编辑资料页（对齐 OtherScreens 资料编辑） */
 export function renderEditProfile() {
   const page = h('div', { class: 'page' });
-  const user = Session.user || {};
+  let user = Session.user || {};
   const nickInput = h('input', { class: 'input', value: user.nickname || '', placeholder: '昵称' });
-  const avatarInput = h('input', { class: 'input', type: 'url', value: user.avatarUrl || '', placeholder: '头像图片地址（可选）' });
+  let avatarUrl = user.avatarUrl || '';
+
+  // 头像预览：点击即选择图片上传（对齐安卓头像Picker → compressImage → upload → updateProfile）
+  const avatarPreview = avatar(avatarUrl, user.nickname || '我', 84);
+  avatarPreview.style.cursor = 'pointer';
+  const avatarFile = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+  avatarFile.addEventListener('change', async () => {
+    const f = avatarFile.files && avatarFile.files[0];
+    avatarFile.value = '';
+    if (!f) return;
+    const prevToast = '头像上传中…';
+    toast(prevToast);
+    try {
+      const blob = await compressImage(f, 512, 0.85);
+      const info = await uploadMedia(api, blob, f.name || 'avatar.jpg', 'IMAGE');
+      const url = info.mediaUrl || info.fileName;
+      if (!url) throw new Error('未获取到头像地址');
+      // 先立即保存头像（与安卓一致：选中即生效，不必再点保存）
+      const updated = await api.updateProfile({ avatarUrl: url });
+      avatarUrl = url;
+      Session.updateUser(updated); store.set('user', updated); user = updated;
+      redrawPreview();
+      if (urlInput) urlInput.value = url;
+      toast('头像已更新');
+    } catch (e) { toast('头像上传失败：' + (e.message || '请重试')); }
+  });
+  // 头像是 div 容器，重画预览时直接替换其子节点
+  function redrawPreview() {
+    clear(avatarPreview);
+    const inner = avatar(avatarUrl, user.nickname || '我', 84);
+    avatarPreview.className = inner.className;
+    Object.assign(avatarPreview.style, inner.style);
+    while (inner.firstChild) avatarPreview.appendChild(inner.firstChild);
+  }
+  avatarPreview.addEventListener('click', () => avatarFile.click());
+
+  const urlInput = h('input', { class: 'input', type: 'url', value: avatarUrl, placeholder: '也可直接粘贴头像图片地址（可选）' });
   // 后端返回枚举值 MALE/FEMALE，兼容历史中文值；提交仍用枚举值
   const genderSel = h('select', { class: 'input' },
     h('option', { value: 'FEMALE', selected: user.gender === 'FEMALE' || user.gender === '女' }, '女'),
@@ -132,16 +169,22 @@ export function renderEditProfile() {
     if (busy) return;
     busy = true; saveBtn.disabled = true;
     try {
-      const updated = await api.updateProfile({ nickname: nickInput.value.trim(), gender: genderSel.value, avatarUrl: avatarInput.value.trim() || null });
+      const finalAvatar = urlInput.value.trim() || avatarUrl || null;
+      const updated = await api.updateProfile({ nickname: nickInput.value.trim(), gender: genderSel.value, avatarUrl: finalAvatar });
       Session.updateUser(updated); store.set('user', updated);
       toast('已保存'); router.pop();
     } catch (e) { toast(e.message || '保存失败'); busy = false; saveBtn.disabled = false; }
   });
   page.appendChild(header('编辑资料', () => router.pop()));
-  page.appendChild(h('div', { style: { padding: '16px' } },
+  page.appendChild(h('div', { style: { padding: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center' } },
+    avatarPreview,
+    h('div', { style: { fontSize: '11px', color: '#9A8A8A', marginTop: '6px' } }, '点击头像可更换'),
+    avatarFile
+  ));
+  page.appendChild(h('div', { style: { padding: '0 16px 16px' } },
     h('label', { class: 'field' }, '昵称'), nickInput,
     h('label', { class: 'field' }, '性别'), genderSel,
-    h('label', { class: 'field' }, '头像地址'), avatarInput,
+    h('label', { class: 'field' }, '头像地址（也可直接粘贴链接）'), urlInput,
     saveBtn
   ));
   return page;
