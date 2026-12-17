@@ -154,7 +154,7 @@ export function header(title, backFn, right) {
 
 /** 空状态 */
 export function empty(text) {
-  return h('div', { class: 'empty-state' }, h('div', { class: 'empty-emoji' }, '最长'), h('p', {}, text || '暂无内容'));
+  return h('div', { class: 'empty-state' }, h('div', { class: 'empty-emoji' }, '🐱'), h('p', {}, text || '暂无内容'));
 }
 
 /** 加载中 */
