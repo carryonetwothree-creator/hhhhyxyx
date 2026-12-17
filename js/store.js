@@ -39,6 +39,11 @@ class Store {
 
   /** 用服务端 unread 合并本地：墓碑晚于请求发起时刻的 key 视为已读，忽略旧快照 */
   mergeUnread(map, reqAt) {
+    // 清理过期墓碑：墓碑只在「本次请求往返」期间做竞态防护，超过 5 分钟即可安全清除
+    const cutoff = reqAt - 5 * 60 * 1000;
+    for (const [k, v] of Object.entries(this._readTombstones)) {
+      if (v < cutoff) delete this._readTombstones[k];
+    }
     const src = map && typeof map === 'object' ? map : {};
     const merged = {};
     for (const [k, v] of Object.entries(src)) {
