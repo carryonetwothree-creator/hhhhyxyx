@@ -56,7 +56,9 @@ function tileEl(t, small = false, picked = false, onClick = null, faceDown = fal
   };
   if (onClick) props.onclick = onClick;
   const mark = faceDown ? '' : tileSuitMark(t);
-  const el = h(props,
+  // 注意：h 的签名是 h(tag, props, ...children)，第一个参数必须是标签名。
+  // 历史 BUG：曾漏传 'div' 导致 createElement([object Object]) 抛错，牌桌渲染到牌河时崩溃、只剩顶栏。
+  const el = h('div', props,
     h('span', { class: 'tile-main' }, faceDown ? '✿' : tileShort(t)),
     mark ? h('span', { class: 'tile-mark' }, mark) : null
   );
