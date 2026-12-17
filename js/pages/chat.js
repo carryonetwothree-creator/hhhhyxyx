@@ -149,7 +149,7 @@ export function renderChat(params = {}) {
     messages.forEach(scheduleLocalDestroy);
     drawList();
     store.markUnreadRead('p:' + String(peer.userNo || '').trim().toLowerCase());
-    await unit(() => api.markRead({ convKey: 'p:' + peer.userNo }));
+    await unit(() => api.markRead({ convKey: 'p:' + String(peer.userNo || '').trim().toLowerCase() }));
     refreshBaseData();
   }
 
@@ -297,7 +297,7 @@ export function renderChat(params = {}) {
     if (destroyMode) scheduleLocalDestroy(v);
     drawList();
     store.markUnreadRead('p:' + String(peer.userNo || '').trim().toLowerCase());
-    unit(() => api.markRead({ convKey: 'p:' + peer.userNo }));
+    unit(() => api.markRead({ convKey: 'p:' + String(peer.userNo || '').trim().toLowerCase() }));
     refreshBaseData();
   };
   const offDestroyed = id => { if (destroyedIds.has(Number(id))) return; destroyedIds.add(Number(id)); drawList(); };
