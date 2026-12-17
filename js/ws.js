@@ -29,10 +29,23 @@ class SocketChannel {
 
   connect(token = Session.token) {
     if (!token) return;
-    if (this.opened && this.token === token && this.url === this._buildUrl(token)) return;
+    const wantUrl = this._buildUrl(token);
+    // 【致命 BUG 修复】旧逻辑只看内存标志 opened：iOS 切后台时 WS 被系统冻结/关闭，
+    // onclose 未必触发，opened 仍是 true，回来后这里直接 return，永远不重连 —— 僵尸连接。
+    // 必须同时校验底层 readyState 确实处在 OPEN，并且就是期望的 URL，才算已连接。
+    if (this.opened && this.token === token && this.url === wantUrl
+        && this.ws && this.ws.readyState === 1) return;
     this.token = token;
     this._clearRetry();
     this._open(token);
+  }
+
+  /** 前台/网络恢复时探活：连接不健康就立刻重建，健康则保持不动（避免无谓抖动） */
+  resume() {
+    if (!this.token) return;
+    if (this.opened && this.ws && this.ws.readyState === 1) return;
+    this._clearRetry();
+    this._open(this.token);
   }
 
   _buildUrl(token) {
@@ -88,10 +101,18 @@ class SocketChannel {
   _startHeartbeat(gen) {
     this._stopHeartbeat();
     this.heartbeatTimer = setInterval(() => {
-      if (this.opened && gen === this.generation && this.ws && this.ws.readyState === 1) {
-        try { this.ws.send('ping'); } catch (e) {}
+      if (gen !== this.generation) return;
+      // 心跳必须探活：连接已关闭/半开时不能只是跳过，而要主动重建，
+      // 否则后台被系统掐断的连接会一直是僵尸态（flag=true 但 readyState!=1）。
+      if (!this.opened || !this.ws || this.ws.readyState !== 1) {
+        if (this.token) { this._clearRetry(); this._open(this.token); }
+        return;
       }
-    }, 30000);
+      try { this.ws.send('ping'); } catch (e) {
+        this.opened = false;
+        if (this.token) { this._clearRetry(); this._open(this.token); }
+      }
+    }, 25000);
   }
   _stopHeartbeat() {
     if (this.heartbeatTimer) { clearInterval(this.heartbeatTimer); this.heartbeatTimer = null; }
@@ -184,4 +205,24 @@ export function connectAll(token = Session.token) {
 export function disconnectAll() {
   chatSocket.disconnect();
   gameSocket.disconnect();
+}
+
+/**
+ * 前台/网络恢复时统一探活重连。
+ * iOS 从后台切回时 WebSocket 常被系统静默掐断且不会触发 onclose，
+ * 必须靠 visibilitychange / pageshow / online 主动触发健康检查。
+ * 只在已登录时动作；用 token 当前值，避免用到退出后残留的旧 token。
+ */
+export function resumeAll() {
+  if (!Session.token) return;
+  chatSocket.resume();
+  gameSocket.resume();
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) resumeAll();
+  });
+  window.addEventListener('pageshow', () => { if (!document.hidden) resumeAll(); });
+  window.addEventListener('online', resumeAll);
 }
