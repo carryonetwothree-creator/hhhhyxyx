@@ -11,7 +11,7 @@
  *
  * 升级提示：改动本文件任意内容即会触发浏览器更新 SW；activate 会清理旧版本缓存。
  */
-const CACHE = 'private-space-shell-v10';
+const CACHE = 'private-space-shell-v11';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './css/app.css',
