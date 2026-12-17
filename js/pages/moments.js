@@ -35,9 +35,22 @@ export function renderMoments() {
     if (reset) { pageNo = 0; items = []; hasMore = true; }
     loadingMore = true;
     if (reset) { clear(listBox); listBox.appendChild(loading()); }
-    const data = await silent(() => tab === 'all' ? api.moments(pageNo, 5) : api.myMoments(pageNo, 50)) || [];
+    let data, failed = false;
+    try { data = await (tab === 'all' ? api.moments(pageNo, 5) : api.myMoments(pageNo, 50)); }
+    catch (e) { failed = true; data = []; }
     const arr = Array.isArray(data) ? data : [];
     if (reset) { clear(listBox); items = []; }
+    // 区分"真的没有动态"和"请求失败"，避免网络/CORS 问题时只显示空白让用户以为没数据
+    if (failed && pageNo === 0) {
+      const retryBox = h('div', { class: 'empty-state' },
+        h('div', { class: 'empty-emoji' }, '⚠️'),
+        h('p', {}, '动态加载失败，请检查网络后重试'),
+        h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: () => load(true) }, '重新加载')
+      );
+      listBox.appendChild(retryBox);
+      hasMore = false; loadingMore = false;
+      return;
+    }
     if (!arr.length && pageNo === 0) { listBox.appendChild(empty(tab === 'all' ? '还没有动态，点＋发布第一条吧' : '你还没有发布动态')); hasMore = false; }
     arr.forEach(m => { items.push(m); listBox.appendChild(buildCard(m)); });
     pageNo++;
