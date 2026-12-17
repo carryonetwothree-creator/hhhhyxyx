@@ -148,6 +148,7 @@ export function renderChat(params = {}) {
     // 过滤早于 mediaClearedAt 的媒体（简化：内容保留，媒体 URL 由 fileUrl 返回，本地不缓存）
     messages.forEach(scheduleLocalDestroy);
     drawList();
+    store.markUnreadRead('p:' + String(peer.userNo || '').trim().toLowerCase());
     await unit(() => api.markRead({ convKey: 'p:' + peer.userNo }));
     refreshBaseData();
   }
@@ -295,6 +296,7 @@ export function renderChat(params = {}) {
     // 收到开启销毁期间的新消息也启动本地兜底计时（服务端同样会广播 destroy）
     if (destroyMode) scheduleLocalDestroy(v);
     drawList();
+    store.markUnreadRead('p:' + String(peer.userNo || '').trim().toLowerCase());
     unit(() => api.markRead({ convKey: 'p:' + peer.userNo }));
     refreshBaseData();
   };
