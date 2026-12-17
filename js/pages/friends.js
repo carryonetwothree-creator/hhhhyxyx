@@ -116,7 +116,7 @@ export function renderFriends() {
       );
       row.addEventListener('click', async () => {
         store.markUnreadRead('p:' + String(c.peerNo || '').trim().toLowerCase());
-        await unit(() => api.markRead({ convKey: 'p:' + c.peerNo }));
+        await unit(() => api.markRead({ convKey: 'p:' + String(c.peerNo || '').trim().toLowerCase() }));
         // 服务端会话列表专门返回了 peerId（安卓据此呼叫），PWA 也必须带上，否则通话 to=0
         router.navigate('chat', { peer: { id: c.peerId, userNo: c.peerNo, nickname: c.peerNickname, avatarUrl: c.peerAvatar } });
       });
