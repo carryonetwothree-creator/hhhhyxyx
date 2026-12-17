@@ -2,7 +2,7 @@
  * sw.js — Service Worker
  * 只缓存应用外壳（HTML/CSS/JS/图标），实现冷启动离线壳与"添加到主屏幕"全屏。
  *
- * 策略（v4 修正）：
+ * 策略（v6 修正）：
  *  - 代码外壳（HTML/CSS/JS）：network-first —— 每次启动优先取网络最新版，
  *    成功后更新缓存；离线时用缓存。避免升级后老用户因 cache-first 一直拿旧代码
  *    （如地址簿读取逻辑更新）而无法生效。
@@ -11,7 +11,7 @@
  *
  * 升级提示：改动本文件任意内容即会触发浏览器更新 SW；activate 会清理旧版本缓存。
  */
-const CACHE = 'private-space-shell-v5';
+const CACHE = 'private-space-shell-v6';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
   './css/app.css',
