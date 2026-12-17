@@ -70,8 +70,12 @@ const TABS = [
   { route: 'settings', ico: '🙂', label: '我的' }
 ];
 function badgeFor(route) {
-  if (route === 'friends') return Number(store.get('requestCount') || 0) +
-    Object.values(store.get('unread') || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  if (route === 'friends') {
+    // 对齐安卓：底部"好友/消息"入口角标 = 未读消息数。
+    // 历史 BUG：曾把"好友申请数(requestCount)"也加进来，导致没有未读消息时仍显示红点 N，
+    // 用户误以为"有消息却看不到"。好友申请数在好友页"申请"tab 内单独显示(N)，语义清晰。
+    return Object.values(store.get('unread') || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  }
   return 0;
 }
 function renderTabbar(current) {
