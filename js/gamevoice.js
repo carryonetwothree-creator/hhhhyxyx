@@ -147,4 +147,4 @@ class GameVoiceMesh {
   }
 }
 
-export const gameVoice = new GameVoice();
+export const gameVoice = new GameVoiceMesh();
