@@ -15,6 +15,7 @@ import { Session } from '../config.js';
 import { gameSocket, chatSocket } from '../ws.js';
 import { router } from '../router.js';
 import { store } from '../store.js';
+import { gameVoice } from '../gamevoice.js';
 import { refreshBaseData } from './login.js';
 
 const CN = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
@@ -317,6 +318,8 @@ export function renderTable(params = {}) {
     if (!s) { toast('获取牌局失败'); return; }
     state = s;
     draw();
+    // 牌桌语音：按服务端权威名单同步连接（开启时才生效）
+    if (gameVoice.active && gameVoice.roundId === roundId) gameVoice.sync(s.voiceUsers || []);
     if (playSound && s.lastTile >= 0 && (s.lastTile !== lastV || s.lastFromSeat !== lastFrom)) {
       lastV = s.lastTile; lastFrom = s.lastFromSeat; speakTile(s.lastTile);
     }
@@ -449,15 +452,27 @@ export function renderTable(params = {}) {
 
   async function showTableMenu() {
     const choice = await actionSheet('牌桌操作', [
+      { label: gameVoice.active ? '🎙 关闭语音聊天' : '🎙 开启语音聊天（实时对话）', value: 'mic' },
       { label: '语音报牌：开/关', value: 'voice' },
       { label: '托管 / 取消托管', value: 'trust' },
       { label: '退出本场（转为AI）', value: 'quit', danger: true }
     ]);
-    if (choice === 'trust') {
+    if (choice === 'mic') {
+      if (gameVoice.active) { gameVoice.stop(); toast('语音聊天已关闭'); }
+      else {
+        try {
+          const myUid = Number((Session.user || {}).id || 0);
+          await gameVoice.start(roundId, myUid);
+          gameVoice.sync(state?.voiceUsers || []);
+          toast('语音聊天已开启，可与其他玩家实时对话');
+        } catch (e) { toast(e.message || '无法开启语音：请允许麦克风权限'); }
+      }
+    } else if (choice === 'trust') {
       const t = (state.myActions || []).find(a => a.action === 'TRUST' || a.action === 'CANCEL_TRUST');
       if (t) doAction(t); else toast('当前不可托管');
     } else if (choice === 'quit') {
       if (await confirmBox('退出本场', '退出后本场由AI接管，积分按当前结算。确定？')) {
+        gameVoice.stop();
         await unit(() => api.leaveGameRoom(state.roomNo));
         router.reset('gameLobby');
       }
@@ -471,6 +486,7 @@ export function renderTable(params = {}) {
   polling = setInterval(() => { if (router.current()?.name === 'table' && state?.phase !== 'FINISHED') load(true); }, 2000);
   page._cleanup = () => {
     clearInterval(polling);
+    gameVoice.stop();
     gameSocket.listeners = gameSocket.listeners.filter(fn => fn !== onEvt);
     try { window.speechSynthesis?.cancel(); } catch (e) {}
   };
