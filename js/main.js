@@ -8,7 +8,7 @@ import { Config, Session } from './config.js';
 import { setUnauthorizedHandler } from './api.js';
 import { store } from './store.js';
 import { router } from './router.js';
-import { h, toast, confirmBox } from './ui.js';
+import { h, toast, confirmBox, clear } from './ui.js';
 import { chatSocket, gameSocket, connectAll, disconnectAll } from './ws.js';
 
 import { renderLogin, refreshBaseData } from './pages/login.js';
@@ -60,8 +60,41 @@ const routes = {
 };
 Object.entries(routes).forEach(([name, fn]) => router.register(name, fn));
 
-// 切换页面时清理上一页订阅/定时器
-router.onChange = () => {};
+// ===== 底部主导航（五个主页面常驻，对齐安卓底部Tab） =====
+const TAB_ROUTES = ['home', 'friends', 'moments', 'gameLobby', 'settings'];
+const TABS = [
+  { route: 'home', ico: '🏠', label: '首页' },
+  { route: 'friends', ico: '👥', label: '好友' },
+  { route: 'moments', ico: '💫', label: '动态' },
+  { route: 'gameLobby', ico: '🀄', label: '游戏' },
+  { route: 'settings', ico: '🙂', label: '我的' }
+];
+function badgeFor(route) {
+  if (route === 'friends') return Number(store.get('requestCount') || 0) +
+    Object.values(store.get('unread') || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+  return 0;
+}
+function renderTabbar(current) {
+  const bar = document.getElementById('tabbar');
+  if (!bar) return;
+  const app = document.getElementById('app');
+  if (!TAB_ROUTES.includes(current)) { bar.classList.remove('show'); app?.classList.remove('with-tabbar'); return; }
+  bar.classList.add('show'); app?.classList.add('with-tabbar');
+  clear(bar);
+  TABS.forEach(t => {
+    const btn = h('button', { class: 'tab-item' + (current === t.route ? ' active' : ''),
+      onclick: () => { if (current !== t.route) router.reset(t.route); } },
+      h('span', { class: 'tab-ico' }, t.ico), h('span', {}, t.label));
+    const n = badgeFor(t.route);
+    if (n > 0) btn.appendChild(h('span', { class: 'tab-dot' }, n > 99 ? '99+' : String(n)));
+    bar.appendChild(btn);
+  });
+}
+router.onChange = name => renderTabbar(name);
+// 徽标变化时刷新底部导航小红点
+store.subscribe('badges', () => renderTabbar(router.current()?.name));
+store.subscribe('requestCount', () => renderTabbar(router.current()?.name));
+store.subscribe('unread', () => renderTabbar(router.current()?.name));
 
 // ===== 全局 WS 事件 =====
 // 单点登录：被踢 -> 清会话、断连、退回登录页
