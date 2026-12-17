@@ -27,7 +27,7 @@ export function renderCall(params = {}) {
   const page = h('div', { class: 'call-page' });
 
   let pc = null, localStream = null, iceConfig = ICE_FALLBACK;
-  let established = false, ended = false, generation = Date.now() % 100000;
+  let established = false, ended = false, offerSent = false, generation = Date.now() % 100000;
   let localVideo, remoteVideo;
 
   page.appendChild(header(isVideo ? '视频通话' : '语音通话', () => endCall()));
@@ -63,6 +63,7 @@ export function renderCall(params = {}) {
   }
 
   async function initPeer() {
+    if (pc) return; // 防重复创建：answering 与 answer 回调可能并发进入
     await ensureIce();
     pc = new RTCPeerConnection({ iceServers: iceConfig });
     pc.onicecandidate = e => {
@@ -98,6 +99,8 @@ export function renderCall(params = {}) {
   }
 
   async function makeOffer() {
+    if (offerSent || ended) return; // 只发一次 offer，避免 glare
+    offerSent = true;
     await initPeer();
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
@@ -136,7 +139,13 @@ export function renderCall(params = {}) {
     if (obj.type === 'rtc_signal') { handleSignal(obj); return; }
     if (obj.type === 'call_answer') {
       if (obj.accept === false || obj.accept === 'false') { toast('对方拒绝通话'); endCall(); }
-      else setStatus('对方已接听，正在连接…');
+      else {
+        setStatus('对方已接听，正在连接…');
+        // 与安卓 CallScreen 一致：主叫收到接听后才发 offer。
+        // 历史 BUG：此处只改文字不发 offer，导致双方一直停在"正在连接"。
+        if (!outgoing) return; // 被叫不发 offer，等主叫的 SDP
+        makeOffer().catch(e => console.error('makeOffer', e));
+      }
       return;
     }
     if (obj.type === 'call_hangup') { toast('对方已挂断'); endCall(); return; }
