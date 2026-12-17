@@ -13,7 +13,7 @@ import { api, unit, silent } from '../api.js';
 import { Session } from '../config.js';
 import { chatSocket } from '../ws.js';
 import { router } from '../router.js';
-import { store } from '../store.js';
+import { store, DestroyMode } from '../store.js';
 import { compressImage, prepareVideo, uploadMedia, VoiceRecorder, openMediaViewer } from '../media.js';
 import { refreshBaseData } from './login.js';
 
@@ -26,6 +26,8 @@ export function renderChat(params = {}) {
   let destroyTimers = new Map();
   let voiceMode = false;
   let sending = false;
+  let destroyMode = DestroyMode.isOn('p', peer.userNo);
+  const DESTROY_TTL = 60; // 私聊 60 秒，与安卓 DestroyedStore.DESTROY_MS 一致
   const recorder = new VoiceRecorder();
   let holding = false;
 
@@ -106,10 +108,29 @@ export function renderChat(params = {}) {
     else toast('撤回失败（仅可撤回自己发送的消息）');
   }
 
-  /** 阅后销毁：为带 autoDestroy 的消息设定时器（服务端权威，本地兜底） */
+  /** 阅后销毁本地兜底：服务端到点会广播 destroy，本地定时器仅防止 WS 偶发丢失。 */
   function scheduleLocalDestroy(msg) {
-    // 后端会在到点通过 WS destroy 广播；这里不自行判断 TTL，避免与服务端不一致。
-    // 仅保留扩展位：若 msg 带 destroyAt 字段可本地提前隐藏。
+    if (!msg) return;
+    const id = Number(msg.id);
+    if (!id || destroyedIds.has(id)) return;
+    // 只处理开启开关后产生、且尚未过期的消息，避免误伤历史
+    if (!DestroyMode.isAfterStart(msg.createdAt, DestroyMode.since('p', peer.userNo))) return;
+    if (destroyTimers.has(id)) return;
+    const age = msg.createdAt ? (Date.now() - (typeof msg.createdAt === 'number' ? msg.createdAt : Date.parse(String(msg.createdAt).replace(' ', 'T')))) : 0;
+    const delay = Math.max(1000, DESTROY_TTL * 1000 - (isFinite(age) ? age : 0) + 800);
+    destroyTimers.set(id, setTimeout(() => {
+      destroyedIds.add(id); destroyTimers.delete(id); drawList();
+    }, delay));
+  }
+
+  /** 发送成功后登记销毁：服务端权威调度 + 本地兜底 */
+  function afterSentRegisterDestroy(sent) {
+    if (!destroyMode || !sent) return;
+    const id = Number(sent.id);
+    if (!id) return;
+    // 服务端权威定时（不影响好友/麻将规则，仅登记销毁时间）
+    unit(() => api.scheduleDestroy({ messageId: id, ttlSeconds: DESTROY_TTL }));
+    scheduleLocalDestroy(sent);
   }
 
   async function loadHistory() {
@@ -182,8 +203,11 @@ export function renderChat(params = {}) {
     const toSend = content;
     textArea.value = ''; autoGrow(); // 立即清空，防重复
     try {
-      const sent = await api.send({ receiverNo: peer.userNo, type: 'TEXT', content: toSend });
+      const body = { receiverNo: peer.userNo, type: 'TEXT', content: toSend };
+      if (destroyMode) body.destroyTtlSeconds = DESTROY_TTL;
+      const sent = await api.send(body);
       if (sent && !messages.some(m => Number(m.id) === Number(sent.id))) messages.push(sent);
+      afterSentRegisterDestroy(sent);
       drawList();
     } catch (e) {
       textArea.value = toSend; autoGrow(); // 失败恢复原文
@@ -198,8 +222,10 @@ export function renderChat(params = {}) {
       if (type === 'IMAGE') blob = await compressImage(file);
       else blob = await prepareVideo(file);
       const info = await uploadMedia(api, blob, file.name || ('m.' + (type === 'IMAGE' ? 'jpg' : 'mp4')), type);
-      const sent = await api.send({ receiverNo: peer.userNo, type, ...info });
-      if (sent) { messages.push(sent); drawList(); }
+      const body = { receiverNo: peer.userNo, type, ...info };
+      if (destroyMode) body.destroyTtlSeconds = DESTROY_TTL;
+      const sent = await api.send(body);
+      if (sent) { messages.push(sent); afterSentRegisterDestroy(sent); drawList(); }
     } catch (e) { toast(e.message || '发送失败'); }
   }
 
@@ -217,8 +243,10 @@ export function renderChat(params = {}) {
       try {
         const info = await uploadMedia(api, res.blob, 'voice.' + res.ext, 'VOICE');
         info.durationMs = res.durationMs;
-        const sent = await api.send({ receiverNo: peer.userNo, type: 'VOICE', ...info });
-        if (sent) { messages.push(sent); drawList(); }
+        const body = { receiverNo: peer.userNo, type: 'VOICE', ...info };
+        if (destroyMode) body.destroyTtlSeconds = DESTROY_TTL;
+        const sent = await api.send(body);
+        if (sent) { messages.push(sent); afterSentRegisterDestroy(sent); drawList(); }
       } catch (e) { toast(e.message || '发送失败'); }
     };
     box.addEventListener('touchend', e => { e.preventDefault(); finish(); });
@@ -227,12 +255,18 @@ export function renderChat(params = {}) {
 
   async function showChatMenu() {
     const choice = await actionSheet('聊天设置', [
+      { label: destroyMode ? '🔒 关闭阅后销毁' : '🔓 开启阅后销毁（60秒）', value: 'destroy' },
       { label: store.get('conversations').some(c => c.peerNo === peer.userNo && c.pinned) ? '取消置顶' : '置顶会话', value: 'pin' },
       { label: '语音通话', value: 'voice' },
       { label: '视频通话', value: 'video' },
       { label: '清除聊天记录', value: 'clear', danger: true }
     ]);
-    if (choice === 'pin') {
+    if (choice === 'destroy') {
+      destroyMode = !destroyMode;
+      DestroyMode.set('p', peer.userNo, destroyMode);
+      if (destroyMode) DestroyMode.since('p', peer.userNo); // 记录开启时刻，只隐藏之后的消息
+      toast(destroyMode ? '阅后销毁已开启：新消息 60 秒后双方自动消失' : '阅后销毁已关闭');
+    } else if (choice === 'pin') {
       const conv = store.get('conversations').find(c => c.peerNo === peer.userNo);
       const pinned = !(conv && conv.pinned);
       if (await unit(() => api.pinConversation({ peerNo: peer.userNo, pinned }))) { toast(pinned ? '已置顶' : '已取消置顶'); refreshBaseData(); }
@@ -253,6 +287,8 @@ export function renderChat(params = {}) {
     if (!related || v.groupId) return;
     messages = messages.filter(m => Number(m.id) !== Number(v.id));
     messages.push(v);
+    // 收到开启销毁期间的新消息也启动本地兜底计时（服务端同样会广播 destroy）
+    if (destroyMode) scheduleLocalDestroy(v);
     drawList();
     unit(() => api.markRead({ convKey: 'p:' + peer.userNo }));
     refreshBaseData();
@@ -268,6 +304,7 @@ export function renderChat(params = {}) {
     const subs = chatSocket.subs;
     subs.incoming = subs.incoming.filter(fn => fn !== offIncoming);
     subs.destroyed = subs.destroyed.filter(fn => fn !== offDestroyed);
+    destroyTimers.forEach(t => clearTimeout(t)); destroyTimers.clear();
     recorder.cancel();
   };
   return page;
