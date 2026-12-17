@@ -37,7 +37,7 @@ export function renderFriends() {
       }, label))
     ));
 
-    const body = h('div', { style: { flex: 1, overflowY: 'auto' } });
+    const body = h('div', { 'data-req-body': tab === 'requests' ? '1' : '', style: { flex: 1, overflowY: 'auto' } });
     page.appendChild(body);
     if (tab === 'friends') drawFriends(body);
     else if (tab === 'chats') drawChats(body);
@@ -118,8 +118,18 @@ export function renderFriends() {
 
   async function drawRequests(body) {
     body.appendChild(loading());
-    const list = await silent(() => api.friendRequests()) || [];
+    let list = [], failed = false;
+    try { list = await api.friendRequests(); if (!Array.isArray(list)) list = []; }
+    catch (e) { failed = true; list = []; }
     clear(body);
+    if (failed) {
+      body.appendChild(h('div', { class: 'empty-state' },
+        h('div', { class: 'empty-emoji' }, '⚠️'),
+        h('p', {}, '好友申请加载失败，请检查网络后重试'),
+        h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: () => drawRequests(body) }, '重新加载')
+      ));
+      return;
+    }
     if (!list.length) { body.appendChild(empty('暂无好友申请')); return; }
     list.forEach(r => {
       body.appendChild(h('div', { class: 'list-row' },
@@ -160,7 +170,15 @@ export function renderFriends() {
   }
 
   draw();
-  const off = store.subscribe('badges', () => { if (tab === 'friends' || tab === 'chats') draw(); });
+  // 收到好友申请/接受等事件时 badges 会通知：好友/消息 tab 重绘，
+  // 申请 tab 直接重新拉一次最新列表，避免停在旧数据上"没反应"。
+  const off = store.subscribe('badges', () => {
+    if (tab === 'friends' || tab === 'chats' || tab === 'blacklist') draw();
+    else if (tab === 'requests') {
+      const body = page.querySelector('[data-req-body]');
+      if (body) drawRequests(body);
+    }
+  });
   page._cleanup = () => off && off();
   return page;
 }
