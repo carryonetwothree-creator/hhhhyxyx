@@ -198,6 +198,32 @@ export function renderPublishMoment() {
   return page;
 }
 
+/** 评论媒体渲染：对齐安卓 CommentSheet 的四宫格，图片/视频点击全屏查看，语音点播放 */
+function buildCommentMedia(media) {
+  const grid = h('div', { class: 'moment-grid', style: { marginTop: '6px' } });
+  (media || []).forEach(mm => {
+    const url = api.fileUrl(mm.name || mm.mediaUrl);
+    const t = h('div', { class: 'thumb' });
+    const type = (mm.type || 'IMAGE').toUpperCase();
+    if (type === 'VIDEO') {
+      const v = h('video', { src: url, muted: true, playsinline: true, preload: 'metadata' });
+      t.appendChild(v);
+      t.appendChild(h('span', { style: { position: 'absolute', fontSize: '22px' } }, '▶'));
+      t.onclick = () => openMediaViewer(mm, api);
+    } else if (type === 'VOICE') {
+      t.style.aspectRatio = 'auto'; t.style.height = '44px';
+      t.appendChild(h('div', { style: { padding: '10px', textAlign: 'center', fontSize: '13px' } },
+        '▶ 语音 ' + Math.max(1, Math.round((mm.durationMs || 0) / 1000)) + '″'));
+      t.onclick = () => new Audio(url).play().catch(() => toast('播放失败'));
+    } else {
+      t.appendChild(h('img', { src: url, loading: 'lazy' }));
+      t.onclick = () => openMediaViewer(mm, api);
+    }
+    grid.appendChild(t);
+  });
+  return grid;
+}
+
 /** 动态详情/评论页 */
 export function renderMomentDetail(params = {}) {
   const m = params.moment || {};
@@ -205,20 +231,52 @@ export function renderMomentDetail(params = {}) {
   const commentsBox = h('div', { style: { flex: 1, overflowY: 'auto' } });
   const contentInput = h('textarea', { rows: 2, placeholder: '评论或回复…' });
   const sendBtn = h('button', { class: 'btn primary', onclick: doComment }, '发送');
+  // 评论可附媒体（对齐安卓 CommentSheet）：图片/语音，上传后随评论一起提交
+  const pending = [];
+  const pendingBox = h('div', { class: 'moment-grid', style: { marginTop: '6px' } });
+  const recorder = new VoiceRecorder();
+
+  function drawPending() {
+    clear(pendingBox);
+    pending.forEach((p, i) => {
+      const t = h('div', { class: 'thumb', style: { position: 'relative' } });
+      if (p.type === 'IMAGE') t.appendChild(h('img', { src: URL.createObjectURL(p.blob) }));
+      else t.appendChild(h('div', { style: { padding: '12px', textAlign: 'center', fontSize: '13px' } }, '🎤 语音'));
+      t.appendChild(h('span', { style: { position: 'absolute', top: '2px', right: '6px', fontSize: '18px', color: '#fff', textShadow: '0 0 4px #000' }, onclick: () => { pending.splice(i, 1); drawPending(); } }, '✕'));
+      pendingBox.appendChild(t);
+    });
+  }
+
+  const ci = h('input', { type: 'file', accept: 'image/*', multiple: true, style: { display: 'none' } });
+  ci.onchange = async () => {
+    for (const f of ci.files) {
+      try { const blob = await compressImage(f); pending.push({ type: 'IMAGE', blob, name: f.name }); } catch (e) {}
+    }
+    drawPending(); ci.value = '';
+  };
+  let recording = false;
+  const voiceBtn = h('button', { class: 'icon-btn', title: '语音评论', onclick: async () => {
+    if (!recording) {
+      try { await recorder.start(); recording = true; voiceBtn.textContent = '⏹'; toast('录音中，再点一次结束'); }
+      catch (e) { toast(e.message); }
+    } else {
+      const res = await recorder.stop(); recording = false; voiceBtn.textContent = '🎤';
+      if (res) { pending.push({ type: 'VOICE', blob: res.blob, name: 'voice.' + res.ext, durationMs: res.durationMs }); drawPending(); }
+    }
+  } }, '🎤');
 
   async function loadComments() {
     clear(commentsBox);
     const list = await silent(() => api.momentComments(m.id)) || [];
     if (!list.length) commentsBox.appendChild(empty('暂无评论'));
     list.forEach(c => {
-      const row = h('div', { class: 'list-row' },
-        avatar(null, c.authorMask || '匿', 36),
-        h('div', { class: 'list-main' },
-          h('div', { class: 'list-title' }, c.authorMask || '匿名用户'),
-          h('div', { class: 'list-sub' }, c.replyToAuthorMask ? ('回复 @' + c.replyToAuthorMask + '：') : '') ,
-          h('div', { style: { fontSize: '14px', marginTop: '2px', wordBreak: 'break-word' } }, c.content || '[媒体]')
-        )
+      const main = h('div', { class: 'list-main' },
+        h('div', { class: 'list-title' }, c.authorMask || '匿名用户'),
+        h('div', { class: 'list-sub' }, c.replyToAuthorMask ? ('回复 @' + c.replyToAuthorMask + '：') : '') ,
+        h('div', { style: { fontSize: '14px', marginTop: '2px', wordBreak: 'break-word' } }, c.content || '')
       );
+      if ((c.media || []).length) main.appendChild(buildCommentMedia(c.media));
+      const row = h('div', { class: 'list-row' }, avatar(null, c.authorMask || '匿', 36), main);
       // 对齐安卓：点某条评论 = 回复该评论，直接聚焦输入框让用户打字；
       // 不再弹出无意义的输入框，也不覆盖用户已输入的内容。
       row.addEventListener('click', () => {
@@ -230,18 +288,30 @@ export function renderMomentDetail(params = {}) {
     });
   }
   async function doComment() {
+    if (sendBtn.disabled) return;
     const content = contentInput.value.trim();
-    if (!content) { toast('请输入评论内容'); return; }
-    sendBtn.disabled = true;
-    const ok = await unit(() => api.commentMoment(m.id, { content, replyToId: contentInput._replyTo || null, media: [] }));
-    if (ok) { contentInput.value = ''; contentInput._replyTo = null; loadComments(); toast('评论成功'); }
-    sendBtn.disabled = false;
+    if (!content && !pending.length) { toast('请输入评论内容'); return; }
+    sendBtn.disabled = true; sendBtn.textContent = '发送中…';
+    try {
+      const media = [];
+      for (const p of pending) {
+        const info = await uploadMedia(api, p.blob, p.name || 'media', p.type);
+        media.push({ type: p.type, name: info.mediaUrl || info.fileName, fileName: info.fileName, fileSize: info.fileSize, durationMs: p.durationMs || 0 });
+      }
+      const ok = await unit(() => api.commentMoment(m.id, { content, replyToId: contentInput._replyTo || null, media }));
+      if (ok) {
+        contentInput.value = ''; contentInput._replyTo = null; contentInput.placeholder = '评论或回复…';
+        pending.length = 0; drawPending(); loadComments(); toast('评论成功');
+      } else toast('评论失败，请重试');
+    } catch (e) { toast(e.message || '评论失败'); }
+    finally { sendBtn.disabled = false; sendBtn.textContent = '发送'; }
   }
 
   page.appendChild(header('评论', () => router.pop()));
   if (m.content) page.appendChild(h('div', { class: 'moment-card' }, h('div', { style: { fontSize: '15px' } }, m.content)));
   page.appendChild(commentsBox);
-  page.appendChild(h('div', { class: 'input-bar' }, contentInput, sendBtn));
+  page.appendChild(h('div', { class: 'input-bar' }, voiceBtn, contentInput, ci, sendBtn));
+  page.appendChild(pendingBox);
   loadComments();
   return page;
 }
