@@ -23,6 +23,29 @@ class Store {
       serverDisplay: ''
     };
     this.subs = new Map();
+    // 已读墓碑：key -> 已读发生的时刻(ms)，防止旧 unread 快照把已读会话的数字写回
+    this._readTombstones = {};
+    // 当前是否占用通话（呼叫/来电/通话中），用于来电忙线保护
+    this._callBusy = false;
+  }
+
+  /** 标记某会话已读：立墓碑并即时清本地未读 */
+  markUnreadRead(key) {
+    this._readTombstones[key] = Date.now();
+    const u = Object.assign({}, this.state.unread || {});
+    delete u[key];
+    this.set('unread', u);
+  }
+
+  /** 用服务端 unread 合并本地：墓碑晚于请求发起时刻的 key 视为已读，忽略旧快照 */
+  mergeUnread(map, reqAt) {
+    const src = map && typeof map === 'object' ? map : {};
+    const merged = {};
+    for (const [k, v] of Object.entries(src)) {
+      const readAt = this._readTombstones[k] || 0;
+      merged[k] = readAt > reqAt ? 0 : (Number(v) || 0);
+    }
+    this.set('unread', merged);
   }
 
   get(k) { return this.state[k]; }
