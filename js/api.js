@@ -159,10 +159,30 @@ export const api = {
   rejoinableRounds: () => get('api/game/rejoinable'),
   rejoinRound: id => post('api/game/round/' + id + '/rejoin'),
 
-  /** 媒体文件完整 URL：后端 /files/** 静态映射 */
+  /** 媒体文件完整 URL：后端 /files/** 静态映射
+   * 后端 FileService 返回的是相对路径 "/files/yyyy-MM-dd/name"。
+   * 历史 BUG：这里曾无条件再拼一次 "files/"，得到 ".../files/files/..." 导致所有图片/视频/语音 404。
+   * 规则：
+   *   - 已是 http(s) 完整地址：原样返回（若指向 localhost 则换成当前服务地址，与安卓 MediaCache.resolve 一致）
+   *   - 已带 /files/ 或 files/ 前缀：只补 base，不再重复拼
+   *   - 纯文件名：补 base + files/
+   */
   fileUrl: name => {
     if (!name) return '';
-    if (/^https?:\/\//i.test(name)) return name; // 已是完整 URL
-    return Config.getBaseUrl() + 'files/' + String(name).replace(/^\//, '');
+    let s = String(name).trim();
+    const base = Config.getBaseUrl().replace(/\/+$/, '');
+    if (/^https?:\/\//i.test(s)) {
+      // localhost/127.0.0.1 是后端占位地址，在手机上会指向手机本机；换成真实服务地址
+      try {
+        const u = new URL(s);
+        if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') {
+          return base + u.pathname + u.search;
+        }
+      } catch (e) {}
+      return s;
+    }
+    s = s.replace(/^\/+/, ''); // 去掉开头的 /
+    if (/^files\//i.test(s)) return base + '/' + s;
+    return base + '/files/' + s;
   }
 };
