@@ -48,7 +48,7 @@ export function renderFriends() {
         avatar(f.avatarUrl, f.remark || f.nickname, 44),
         h('div', { class: 'list-main' },
           h('div', { class: 'list-title' }, f.remark || f.nickname || '用户'),
-          h('div', { class: 'list-sub' }, f.gender ? ('性别：' + f.gender) : '点击开始聊天')
+          h('div', { class: 'list-sub' }, f.gender ? ('性别：' + (f.gender === 'FEMALE' || f.gender === '女' ? '女' : '男')) : '点击开始聊天')
         ),
         h('button', { class: 'icon-btn', style: { fontSize: '18px' }, onclick: e => { e.stopPropagation(); friendMenu(f); } }, '···')
       );
