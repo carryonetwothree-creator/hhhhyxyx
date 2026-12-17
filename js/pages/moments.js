@@ -3,7 +3,7 @@
  * 功能：匿名发布(文字/图片/视频/语音)、点赞、评论回复、分页加载、删除自己的动态、
  *       媒体点击才入内存查看(不落盘)。
  */
-import { h, avatar, clear, toast, header, timePart, promptBox, actionSheet, confirmBox, loading, empty } from '../ui.js';
+import { h, avatar, clear, toast, header, timePart, actionSheet, confirmBox, loading, empty } from '../ui.js';
 import { api, unit, silent } from '../api.js';
 import { Session } from '../config.js';
 import { router } from '../router.js';
@@ -219,9 +219,12 @@ export function renderMomentDetail(params = {}) {
           h('div', { style: { fontSize: '14px', marginTop: '2px', wordBreak: 'break-word' } }, c.content || '[媒体]')
         )
       );
-      row.addEventListener('click', async () => {
-        const name = await promptBox('回复 ' + (c.authorMask || '用户'), '');
-        if (name !== null) { contentInput.value = '回复：'; contentInput._replyTo = c.id; contentInput.focus(); }
+      // 对齐安卓：点某条评论 = 回复该评论，直接聚焦输入框让用户打字；
+      // 不再弹出无意义的输入框，也不覆盖用户已输入的内容。
+      row.addEventListener('click', () => {
+        contentInput._replyTo = c.id;
+        contentInput.placeholder = '回复 @' + (c.authorMask || '用户') + '…';
+        contentInput.focus();
       });
       commentsBox.appendChild(row);
     });
