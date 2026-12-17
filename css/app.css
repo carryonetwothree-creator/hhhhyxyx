@@ -164,5 +164,29 @@ label.field{display:block;margin:12px 0 4px;font-size:13px;color:var(--text-soft
 .seg .btn{padding:7px 14px;font-size:13px}
 .seg .btn.active{background:var(--pink);color:#fff}
 
+/* ===== 底部主导航（对齐安卓底部Tab，五个主页面常驻） ===== */
+#tabbar{
+  display:none;position:fixed;left:0;right:0;bottom:0;z-index:50;
+  background:var(--card);border-top:1px solid var(--divider);
+  padding:6px 4px calc(6px + var(--safe-bottom));
+  box-shadow:0 -2px 14px rgba(242,120,154,.08);
+  justify-content:space-around;align-items:center;
+}
+#tabbar.show{display:flex}
+.tab-item{
+  flex:1;border:none;background:transparent;font-family:inherit;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:2px;
+  color:var(--text-soft);font-size:11px;padding:4px 2px;position:relative;
+}
+.tab-item .tab-ico{font-size:22px;line-height:1;filter:grayscale(.4);transition:.15s}
+.tab-item.active{color:var(--pink-deep);font-weight:700}
+.tab-item.active .tab-ico{filter:none;transform:scale(1.08)}
+.tab-dot{position:absolute;top:0;right:calc(50% - 18px);min-width:16px;height:16px;background:var(--danger);color:#fff;border-radius:9px;font-size:10px;line-height:16px;padding:0 4px}
+/* 有底部导航时，主内容留出空间避免被遮挡 */
+#app.with-tabbar{padding-bottom:calc(64px + var(--safe-bottom))}
+
 /* 桌面居中（PWA 在桌面预览时限制宽度） */
-@media(min-width:560px){#app{max-width:480px;margin:0 auto;box-shadow:0 0 40px rgba(0,0,0,.06)}}
+@media(min-width:560px){
+  #app{max-width:480px;margin:0 auto;box-shadow:0 0 40px rgba(0,0,0,.06)}
+  #tabbar{max-width:480px;margin:0 auto;left:0;right:0}
+}
