@@ -39,6 +39,8 @@ export function renderChat(params = {}) {
     h('button', { class: 'icon-btn', style: { fontSize: '18px' }, onclick: showChatMenu }, '···')
   ));
   page.appendChild(msgList);
+  // 历史 BUG：inputBar 创建后从未挂载到页面，导致聊天页没有任何输入/发送/语音/图片功能。
+  page.appendChild(inputBar);
 
   function typeLabel(t) { return ({ IMAGE: '图片', VIDEO: '视频', VOICE: '语音', STICKER: '表情' })[t] || '消息'; }
 
