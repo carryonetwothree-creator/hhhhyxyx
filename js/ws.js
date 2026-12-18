@@ -24,6 +24,7 @@ class SocketChannel {
     this.heartbeatTimer = null;
     this.attempt = 0;
     this.onMessage = null;       // (obj|string) => void
+    this.pendingSends = [];      // 未连接时排队的消息（通话信令等关键消息不能丢）
     // 注意：不要在此定义 onEvent 实例属性，否则会遮蔽 GameSocket 子类的 onEvent() 方法
   }
 
@@ -76,6 +77,8 @@ class SocketChannel {
       this._clearRetry();
       ws.send('ping');
       this._startHeartbeat(gen);
+      // 连接刚就绪：把断线期间排队的通话信令补发出去，避免"点了呼叫对方毫无反应"。
+      this._flushPending();
     };
 
     ws.onmessage = ev => {
@@ -134,6 +137,24 @@ class SocketChannel {
     return false;
   }
 
+  /**
+   * 关键信令（通话邀请/应答/SDP/ICE）在 WS 未就绪时不能静默丢弃：排队，连上后补发。
+   * 最多保留 20 条，防止极端情况下无限堆积。
+   */
+  sendJsonWhenReady(obj) {
+    if (this.sendJson(obj)) return true;
+    if (this.pendingSends.length < 20) this.pendingSends.push(obj);
+    // 尚未连接时主动触发一次连接（有 token 才行），加速补发。
+    if (!this.opened && this.token) this.resume();
+    return false;
+  }
+
+  _flushPending() {
+    const queue = this.pendingSends.slice();
+    this.pendingSends.length = 0;
+    for (const obj of queue) this.sendJson(obj);
+  }
+
   disconnect() {
     this.generation++;
     this._clearRetry();
@@ -141,6 +162,7 @@ class SocketChannel {
     this.opened = false;
     this.token = '';
     this.url = '';
+    this.pendingSends.length = 0;
     try { if (this.ws) this.ws.close(1000, 'bye'); } catch (e) {}
     this.ws = null;
   }
@@ -175,9 +197,9 @@ export class ChatSocket extends SocketChannel {
     if (Number(obj.id) > 0) this._emit('incoming', obj);
   }
 
-  /** 发送 WebRTC 信令（SDP/ICE/呼叫控制） */
+  /** 发送 WebRTC 信令（SDP/ICE/呼叫控制）：WS 未就绪时排队补发，绝不静默丢弃 */
   signal(type, to, data, extra = {}) {
-    return this.sendJson({ type, to, data, ...extra });
+    return this.sendJsonWhenReady({ type, to, data, ...extra });
   }
 }
 
