@@ -108,12 +108,22 @@ export function renderGroupChat(params = {}) {
     return row;
   }
 
+  /** 与私聊一致：真正滚动的是 #app，必须同步滚它才能停在最新消息 */
+  function scrollChatToBottom() {
+    const doScroll = () => {
+      const app = document.getElementById('app');
+      if (app) app.scrollTop = app.scrollHeight;
+      msgList.scrollTop = msgList.scrollHeight;
+    };
+    requestAnimationFrame(() => requestAnimationFrame(doScroll));
+  }
+
   function drawList() {
     clear(msgList);
     const visible = messages.filter(m => !destroyedIds.has(Number(m.id)));
     if (!visible.length) msgList.appendChild(h('div', { class: 'empty-state' }, '群里还没消息～'));
     visible.forEach(m => msgList.appendChild(buildMsg(m)));
-    requestAnimationFrame(() => { msgList.scrollTop = msgList.scrollHeight; });
+    scrollChatToBottom();
   }
 
   async function onRecall(msg) {
