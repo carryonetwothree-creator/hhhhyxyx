@@ -18,6 +18,15 @@ import { store } from '../store.js';
 import { gameVoice } from '../gamevoice.js';
 import { refreshBaseData } from './login.js';
 
+/**
+ * 退出房间/对局后回大厅：先重置到首页再进入大厅，保证回退栈里一定有首页。
+ * 历史 BUG：直接 reset('gameLobby') 会把栈清成 1 层，导致大厅顶栏返回键和浏览器返回键都失效。
+ */
+function backToLobby() {
+  router.reset('home');
+  router.navigate('gameLobby');
+}
+
 const CN = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
 export function tileName(t) {
   if (t < 0 || t > 33) return '?';
@@ -290,7 +299,7 @@ function buildModeAi(config, onChange) {
 // ===================== 大厅 =====================
 export function renderGameLobby() {
   const page = h('div', { class: 'page game-lobby' });
-  page.appendChild(header('麻将游戏', () => router.pop(),
+  page.appendChild(header('麻将游戏', () => { if (!router.pop()) router.reset('home'); },
     h('button', { class: 'icon-btn', title: '玩法说明', onclick: () => router.navigate('gameRules') }, '？')
   ));
   const scroll = h('div', { class: 'game-lobby-scroll' });
@@ -422,7 +431,7 @@ export function renderGameRules() {
     h('p', { style: { color: '#9A8A8A', fontSize: '14px', lineHeight: '1.8' } },
       '108 张（万筒条），禁吃，可碰杠胡，可过。支持七对、十三幺、清一色等番种。\n',
       '杠分独立结算，支持一炮多响、抢杠胡、报听、飘分、押注、买马等规则，建房时可自由自定义。\n',
-      '至少 2 名真人即可开局，不足 4 人由 AI 补齐。\n',
+      '房主一人即可开局，其余三席由 AI 补齐。\n',
       '胡牌者下局做庄，庄家连胡连庄；流局轮庄。每局结束可选择继续或退出。'),
     h('div', { style: { marginTop: '12px' } },
       h('span', { class: 'chip' }, '0-8 万'), h('span', { class: 'chip' }, '9-17 筒'),
@@ -509,11 +518,11 @@ export function renderRoom(params = {}) {
     if (detail.mineHost) {
       actions.appendChild(h('button', { class: 'btn mint block', onclick: async () => {
         const rid = await silent(() => api.startGameRoom(roomNo));
-        if (rid) router.replace('table', { roundId: rid }); else toast('开局失败，请至少 2 名真人加入');
+        if (rid) router.replace('table', { roundId: rid }); else toast('开局失败，请重试');
       } }, '开始对局（缺人由可爱 AI 补齐）'));
       actions.appendChild(h('button', { class: 'btn danger block', onclick: async () => {
         if (await confirmBox('解散房间', '确定解散该房间？')) {
-          if (await unit(() => api.dissolveGameRoom(roomNo))) { toast('房间已解散'); router.reset('gameLobby'); }
+          if (await unit(() => api.dissolveGameRoom(roomNo))) { toast('房间已解散'); backToLobby(); }
         }
       } }, '解散房间'));
     }
@@ -527,7 +536,7 @@ export function renderRoom(params = {}) {
 
   async function leaveAndBack() {
     await unit(() => api.leaveGameRoom(roomNo));
-    router.reset('gameLobby');
+    backToLobby();
   }
 
   function inviteFriendPicker() {
@@ -837,7 +846,7 @@ export function renderTable(params = {}) {
       quitGuard = true;
       gameVoice.stop();
       await unit(() => api.leaveGameRoom(state?.roomNo || ''));
-      router.reset('gameLobby');
+      backToLobby();
     });
   }
 
@@ -869,11 +878,11 @@ export function renderTable(params = {}) {
         actions.appendChild(h('span', { class: 'result-wait-text' }, '等待其他玩家加入中…'));
       } else if (r.finalRound) {
         statusBox.appendChild(h('div', { class: 'result-wait' }, '房间局数已打满，本场结束'));
-        actions.appendChild(h('button', { class: 'btn primary', onclick: () => { mask.remove(); router.reset('gameLobby'); } }, '返回大厅'));
+        actions.appendChild(h('button', { class: 'btn primary', onclick: () => { mask.remove(); backToLobby(); } }, '返回大厅'));
       } else {
         statusBox.appendChild(h('div', {}, '是否继续下一局？'));
         actions.appendChild(h('button', { class: 'btn ghost', onclick: async () => {
-          if (await unit(() => api.gameContinue(roundId, { agree: false }))) { mask.remove(); toast('已退出本场对局'); router.reset('gameLobby'); }
+          if (await unit(() => api.gameContinue(roundId, { agree: false }))) { mask.remove(); toast('已退出本场对局'); backToLobby(); }
         } }, '暂不继续'));
         actions.appendChild(h('button', { class: 'btn primary', onclick: async () => {
           if (await unit(() => api.gameContinue(roundId, { agree: true }))) { myVote = 'YES'; paintStatus(); }
@@ -960,7 +969,13 @@ export function renderTableChat(params = {}) {
     clear(msgList);
     chats.forEach(c => msgList.appendChild(h('div', { class: 'msg-row' + (c.mine ? ' mine' : '') },
       h('div', { class: 'msg-body' }, h('div', { class: 'msg-name' }, c.nickname), h('div', { class: 'bubble' }, c.content)))));
-    requestAnimationFrame(() => msgList.scrollTop = msgList.scrollHeight);
+    // 真正滚动的是 #app，不能只滚 msgList（与私聊/群聊同一历史 BUG）
+    const scrollLatest = () => {
+      const app = document.getElementById('app');
+      if (app) app.scrollTop = app.scrollHeight;
+      msgList.scrollTop = msgList.scrollHeight;
+    };
+    requestAnimationFrame(() => requestAnimationFrame(scrollLatest));
   }
   async function doSend() {
     const content = input.value.trim();
