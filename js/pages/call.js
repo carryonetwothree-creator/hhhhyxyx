@@ -16,8 +16,16 @@ import { chatSocket } from '../ws.js';
 import { router } from '../router.js';
 import { store } from '../store.js';
 
+// 与安卓 RtcManager.publicIceServers 对齐：纯 STUN 无法穿透两端不同网络（如一端手机流量、
+// 一端 WiFi）的对称 NAT，会停在"正在呼叫/正在连接"而拨不通。补上公共 TURN 中继兜底；
+// 后端配置了专属 TURN 时会被 ensureIce() 覆盖为更高优先级的中继。
 const ICE_FALLBACK = [
-  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }
+  { urls: ['stun:stun.miwifi.com:3478', 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  {
+    urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443?transport=tcp'],
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  }
 ];
 
 export function renderCall(params = {}) {
@@ -181,12 +189,21 @@ export function renderCall(params = {}) {
   /** 兜底解析对端 uid：peer.id 缺失时用 userNo 查真实用户（对齐服务端会话列表的 peerId 机制） */
   async function resolveTo() {
     if (to > 0) return;
-    const no = String(peer.userNo || '').trim();
+    // 好友列表 id 字段名兼容 id / userId / uid，避免字段名差异导致 to=0。
+    for (const k of ['id', 'userId', 'uid']) {
+      const v = Number(peer[k] || 0);
+      if (v > 0) { to = v; return; }
+    }
+    const no = String(peer.userNo || peer.no || '').trim();
     if (!no) return;
-    try {
-      const u = await api.findByNo(no);
-      if (u && Number(u.id) > 0) to = Number(u.id);
-    } catch (e) {}
+    // 短暂重试：网络抖动导致首次查询失败时，隔 400ms 再查一次。
+    for (let i = 0; i < 2 && !(to > 0); i++) {
+      try {
+        const u = await api.findByNo(no);
+        if (u && Number(u.id || u.userId || u.uid) > 0) { to = Number(u.id || u.userId || u.uid); return; }
+      } catch (e) {}
+      if (i === 0) await new Promise(r => setTimeout(r, 400));
+    }
   }
 
   async function start() {
