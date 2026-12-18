@@ -575,21 +575,45 @@ export function renderTable(params = {}) {
   let bgmOn = false;              // BGM 开关（默认关，用户可开）
   let quitGuard = false;          // 退出请求期间屏蔽推送，避免被拉回
 
+  // ===== 横屏生命周期：进入牌桌全屏铺满 + 尝试锁横屏 + 竖屏引导（iOS 不支持锁方向时兜底） =====
+  document.body.classList.add('in-game');
+  document.body.classList.remove('rotate-dismissed');
+  const rotateHint = h('div', { class: 'rotate-hint' },
+    h('div', { class: 'rh-icon' }, '📱'),
+    h('div', { class: 'rh-title' }, '请横屏游玩麻将'),
+    h('div', { class: 'rh-sub' }, '横屏后牌河、手牌更大更清晰，操作更顺手。请将设备旋转至横屏。'),
+    h('button', { class: 'rh-btn', onclick: () => document.body.classList.add('rotate-dismissed') }, '仍要竖屏游玩')
+  );
+  document.body.appendChild(rotateHint);
+  try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
+
+  let loadInflight = false, pendingLoad = false;
   async function load(playSound = true) {
     if (quitGuard) return;
-    const s = await silent(() => api.gameRound(roundId));
-    if (!s) { if (!state) page.appendChild(empty('获取牌局失败')); return; }
-    state = s;
-    // 新一轮：自动进入
-    if (s.nextRoundId && s.nextRoundId !== roundId) { router.replace('table', { roundId: s.nextRoundId }); return; }
-    draw();
-    // 按服务端权威名单同步语音连接
-    if (gameVoice.active && gameVoice.roundId === roundId) gameVoice.sync(s.voiceUsers || []);
-    if (playSound && s.lastTile >= 0 && (s.lastTile !== lastV || s.lastFromSeat !== lastFrom)) {
-      lastV = s.lastTile; lastFrom = s.lastFromSeat;
-      speakTile(s.lastTile); tone(520, 0.06, 'triangle');
+    // 节流去重：WS 事件与轮询可能同帧叠加，合并为单次请求，避免整页重绘抖动与响应变慢
+    if (loadInflight) { pendingLoad = pendingLoad || playSound; return; }
+    loadInflight = true;
+    try {
+      const s = await silent(() => api.gameRound(roundId));
+      if (!s) { if (!state) page.appendChild(empty('获取牌局失败')); return; }
+      state = s;
+      // 新一轮：自动进入
+      if (s.nextRoundId && s.nextRoundId !== roundId) { router.replace('table', { roundId: s.nextRoundId }); return; }
+      draw();
+      // 按服务端权威名单同步语音连接
+      if (gameVoice.active && gameVoice.roundId === roundId) gameVoice.sync(s.voiceUsers || []);
+      if (playSound && s.lastTile >= 0 && (s.lastTile !== lastV || s.lastFromSeat !== lastFrom)) {
+        lastV = s.lastTile; lastFrom = s.lastFromSeat;
+        speakTile(s.lastTile); tone(520, 0.06, 'triangle');
+      }
+      if (s.phase === 'FINISHED' && s.result) showResult(s);
+    } finally {
+      loadInflight = false;
+      if (pendingLoad) {
+        const withSound = pendingLoad; pendingLoad = false;
+        setTimeout(() => { if (router.current()?.name === 'table') load(withSound); }, 80);
+      }
     }
-    if (s.phase === 'FINISHED' && s.result) showResult(s);
   }
 
   function draw() {
@@ -657,14 +681,20 @@ export function renderTable(params = {}) {
       page.appendChild(info);
     });
 
-    // 自己的手牌（点击选中）
+    // 自己的手牌（点击选中）——局部刷新，不再整页重建（响应更快）
     const hand = sortHand(s.myHand);
     const handBar = h('div', { class: 'hand-bar' });
+    const handEls = [];
     hand.forEach(t => {
       const el = tileEl(t, false, selected === t, () => {
         selected = selected === t ? null : t;
-        draw();
+        // 仅切换选中样式 + 重建操作区（出牌/杠按钮依赖 selected），不重绘牌河/四家/顶栏
+        handEls.forEach(e => e.el.classList.toggle('picked', e.t === selected));
+        const oldBar = page.querySelector('.action-bar');
+        if (oldBar) oldBar.remove();
+        drawActions(s, me);
       });
+      handEls.push({ el, t });
       if (s.myDrawnTile >= 0 && t === s.myDrawnTile && hand[hand.length - 1] === t) el.classList.add('drawn');
       handBar.appendChild(el);
     });
@@ -897,11 +927,16 @@ export function renderTable(params = {}) {
   const onEvt = () => { if (router.current()?.name === 'table' && state?.phase !== 'FINISHED') load(true); };
   gameSocket.onEvent(onEvt);
   load(true);
-  polling = setInterval(() => { if (router.current()?.name === 'table' && state?.phase !== 'FINISHED') load(true); }, 2000);
+  // 轮询降为兜底（WS 推送为主）：3.5s 一次，配合 load 去重，显著降低请求与重绘频率
+  polling = setInterval(() => { if (router.current()?.name === 'table' && state?.phase !== 'FINISHED') load(false); }, 3500);
   tickTimer = setInterval(updateCountdown, 250);
   page._cleanup = () => {
     clearInterval(polling); clearInterval(tickTimer);
     if (resultWaitTimer) { clearTimeout(resultWaitTimer); resultWaitTimer = null; }
+    // 退出牌桌：解除横屏引导层与全屏模式（WS 事件定时器等原有清理保持不动）
+    document.body.classList.remove('in-game', 'rotate-dismissed');
+    if (rotateHint.parentNode) rotateHint.parentNode.removeChild(rotateHint);
+    try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
     gameVoice.stop();
     gameSocket.listeners = gameSocket.listeners.filter(fn => fn !== onEvt);
     try { if (bgmTimer) { clearInterval(bgmTimer); bgmTimer = null; } } catch (e) {}
