@@ -17,7 +17,15 @@ class GameVoiceMesh {
     this.myUid = 0;
     this.localStream = null;
     this.peers = new Map();    // uid -> { pc, offerer }
-    this.iceConfig = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+    // 与安卓 RtcManager 对齐：补公共 TURN，纯 STUN 在跨网（流量/WiFi）下无法穿透对称 NAT。
+    this.iceConfig = [
+      { urls: ['stun:stun.miwifi.com:3478', 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+      {
+        urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443?transport=tcp'],
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      }
+    ];
     this.onSignalRef = null;
     this.remoteAudio = null;
   }
