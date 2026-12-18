@@ -97,12 +97,22 @@ export function renderChat(params = {}) {
     return row;
   }
 
+  /** 进入聊天页默认停在最新消息：真正滚动的是 #app，.msg-list 高度随内容撑开并不滚动 */
+  function scrollChatToBottom() {
+    const doScroll = () => {
+      const app = document.getElementById('app');
+      if (app) app.scrollTop = app.scrollHeight;
+      msgList.scrollTop = msgList.scrollHeight;
+    };
+    requestAnimationFrame(() => requestAnimationFrame(doScroll));
+  }
+
   function drawList() {
     clear(msgList);
     const visible = messages.filter(m => !destroyedIds.has(Number(m.id)));
-    if (!visible.length) { msgList.appendChild(h('div', { class: 'empty-state' }, '打个招呼吧～')); return; }
+    if (!visible.length) { msgList.appendChild(h('div', { class: 'empty-state' }, '打个招呼吧～')); scrollChatToBottom(); return; }
     visible.forEach(m => msgList.appendChild(buildMsg(m)));
-    requestAnimationFrame(() => { msgList.scrollTop = msgList.scrollHeight; });
+    scrollChatToBottom();
   }
 
   async function onRecall(msg) {
