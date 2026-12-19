@@ -1,11 +1,11 @@
 {
-    "versionCode":  18,
-    "versionName":  "2.1.4",
+    "versionCode":  19,
+    "versionName":  "2.1.5",
     "apkUrl":  "https://sirenkongjian.dpdns.org/apk/private-space.apk",
-    "apkUrlBackup":  "https://github.com/carryonetwothree-creator/hhhhyxyx/releases/download/v2.1.4/private-space.apk",
+    "apkUrlBackup":  "https://github.com/carryonetwothree-creator/hhhhyxyx/releases/download/v2.1.5/private-space.apk",
     "size":  72211204,
-    "md5":  "e10065f1ed1b1c051c3efbc36b964fcd",
-    "changelog":  "2.1.4：修复语音/视频通话无声与安卓视频黑屏；麻将支持单人开局(3AI补齐)、网页大退判定与横屏沉浸；PWA 补群聊入口、聊天滚动与返回优化",
+    "md5":  "3b22f20de45999c6cf7a88816d0cc86b",
+    "changelog":  "2.1.5：慢链路上请求超时明确提示、点赞乐观更新不吞错、动态图片加载失败可点击重试；双端通话增加TURN多传输冗余提升接通率",
     "force":  true,
-    "publishedAt":  "2026-12-19 14:02:27"
+    "publishedAt":  "2026-12-19 16:42:33"
 }
