@@ -9,6 +9,49 @@ import { Session } from '../config.js';
 import { router } from '../router.js';
 import { compressImage, prepareVideo, uploadMedia, VoiceRecorder, openMediaViewer } from '../media.js';
 
+/**
+ * 媒体缩略图（动态卡片 / 评论通用）。
+ * 慢链路上图片可能超时或 404，破图看起来像"点不动"——这里换成明确失败占位，
+ * 点击可重试（加随机参数绕开浏览器的失败缓存）。
+ */
+function buildMediaThumb(mm) {
+  const thumb = h('div', { class: 'thumb' });
+  const rawUrl = api.fileUrl(mm.name || mm.mediaUrl);
+  const type = (mm.type || 'IMAGE').toUpperCase();
+  let attempt = 0;
+  const urlWithRetry = () => attempt ? rawUrl + (rawUrl.includes('?') ? '&' : '?') + '_retry=' + attempt : rawUrl;
+
+  function render() {
+    clear(thumb);
+    const url = urlWithRetry();
+    if (type === 'VIDEO') {
+      const v = h('video', { src: url, muted: true, playsinline: true, preload: 'metadata' });
+      v.addEventListener('error', onFail);
+      thumb.appendChild(v);
+      thumb.appendChild(h('span', { style: { position: 'absolute', fontSize: '24px' } }, '▶'));
+      thumb.onclick = () => openMediaViewer(mm, api);
+    } else if (type === 'VOICE') {
+      thumb.style.aspectRatio = 'auto'; thumb.style.height = '48px';
+      thumb.appendChild(h('div', { style: { padding: '12px', textAlign: 'center' } }, '▶ 语音 ' + Math.max(1, Math.round((mm.durationMs || 0) / 1000)) + '″'));
+      thumb.onclick = () => new Audio(url).play().catch(() => toast('播放失败，请重试'));
+    } else {
+      const img = h('img', { src: url, loading: 'lazy' });
+      img.addEventListener('error', onFail);
+      thumb.appendChild(img);
+      thumb.onclick = () => openMediaViewer(mm, api);
+    }
+  }
+  function onFail() {
+    clear(thumb);
+    thumb.appendChild(h('div', {
+      style: { display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: '52px', padding: '8px', fontSize: '12px', color: '#B0A0A0', textAlign: 'center', lineHeight: '1.5', whiteSpace: 'pre-line' }
+    }, '⚠️ 媒体加载失败\n点击重试'));
+    thumb.onclick = e => { e.stopPropagation(); attempt++; render(); };
+  }
+  render();
+  return thumb;
+}
+
 export function renderMoments() {
   const page = h('div', { class: 'page' });
   let items = [], pageNo = 0, hasMore = true, loadingMore = false;
@@ -76,33 +119,31 @@ export function renderMoments() {
     ));
     if (m.title) card.appendChild(h('h3', { class: 'moment-title' }, m.title));
     if (m.content) card.appendChild(h('p', { class: 'moment-content' }, m.content));
-    // 媒体四宫格
+    // 媒体四宫格（统一走 buildMediaThumb，加载失败可点击重试）
     const media = m.media || [];
     if (media.length) {
       const grid = h('div', { class: 'moment-grid' });
-      media.forEach(mm => {
-        const thumb = h('div', { class: 'thumb', onclick: () => openMediaViewer(mm, api) });
-        const url = api.fileUrl(mm.name);
-        if ((mm.type || '').toUpperCase() === 'VIDEO') {
-          const v = h('video', { src: url, muted: true, playsinline: true });
-          v.preload = 'metadata';
-          thumb.appendChild(v);
-          thumb.appendChild(h('span', { style: { position: 'absolute', fontSize: '24px' } }, '▶'));
-        } else if ((mm.type || '').toUpperCase() === 'VOICE') {
-          thumb.style.aspectRatio = 'auto'; thumb.style.height = '48px';
-          thumb.appendChild(h('div', { style: { padding: '12px', textAlign: 'center' } }, '▶ 语音 ' + Math.max(1, Math.round((mm.durationMs || 0) / 1000)) + '″'));
-          thumb.onclick = () => new Audio(url).play().catch(() => toast('播放失败'));
-        } else {
-          thumb.appendChild(h('img', { src: url, loading: 'lazy' }));
-        }
-        grid.appendChild(thumb);
-      });
+      media.forEach(mm => grid.appendChild(buildMediaThumb(mm)));
       card.appendChild(grid);
     }
-    // 操作栏
+    // 操作栏：乐观更新，先给反馈再等服务端；失败回滚并提示（慢链路上 silent 吞错会导致"点了没反应"）
     const likeSpan = h('span', { class: m.liked ? 'liked' : '', onclick: async () => {
-      const ok = await silent(() => api.likeMoment(m.id));
-      if (ok !== null && ok !== undefined) { m.liked = !!ok; m.likeCount = Math.max(0, (m.likeCount || 0) + (ok ? 1 : -1)); refreshLike(); }
+      if (likeSpan._busy) return;
+      likeSpan._busy = true;
+      const prevLiked = m.liked, prevCount = m.likeCount || 0;
+      m.liked = !prevLiked;
+      m.likeCount = Math.max(0, prevCount + (m.liked ? 1 : -1));
+      refreshLike();
+      try {
+        const ok = await api.likeMoment(m.id);
+        m.liked = !!ok; // 以服务端返回的 toggle 后状态为准，避免多端不一致
+        m.likeCount = Math.max(0, prevCount + (ok ? 1 : -1));
+        refreshLike();
+      } catch (e) {
+        m.liked = prevLiked; m.likeCount = prevCount;
+        refreshLike();
+        toast(e.message || '点赞失败，请重试');
+      } finally { likeSpan._busy = false; }
     } }, (m.liked ? '❤️' : '🤍') + ' ');
     const likeCountSpan = h('span', {}, String(m.likeCount || 0));
     likeSpan.appendChild(likeCountSpan);
@@ -173,9 +214,11 @@ export function renderPublishMoment() {
     try {
       const media = [];
       for (const mm of mediaList) {
-        const blob = mm.type === 'IMAGE' ? await compressImage(mm.blob) : mm.blob;
-        const info = await uploadMedia(api, blob, mm.name || 'media', mm.type);
-        media.push({ type: mm.type, name: info.mediaUrl || info.fileName, fileName: info.fileName, fileSize: info.fileSize, durationMs: mm.durationMs || 0 });
+        try {
+          const blob = mm.type === 'IMAGE' ? await compressImage(mm.blob) : mm.blob;
+          const info = await uploadMedia(api, blob, mm.name || 'media', mm.type);
+          media.push({ type: mm.type, name: info.mediaUrl || info.fileName, fileName: info.fileName, fileSize: info.fileSize, durationMs: mm.durationMs || 0 });
+        } catch (e) { throw new Error('媒体上传失败：' + (e.message || '网络异常，请重试')); }
       }
       await api.publishMoment({ title, content, media });
       toast('发布成功'); router.pop();
@@ -198,29 +241,10 @@ export function renderPublishMoment() {
   return page;
 }
 
-/** 评论媒体渲染：对齐安卓 CommentSheet 的四宫格，图片/视频点击全屏查看，语音点播放 */
+/** 评论媒体渲染：与动态卡片共用 buildMediaThumb（加载失败可重试） */
 function buildCommentMedia(media) {
   const grid = h('div', { class: 'moment-grid', style: { marginTop: '6px' } });
-  (media || []).forEach(mm => {
-    const url = api.fileUrl(mm.name || mm.mediaUrl);
-    const t = h('div', { class: 'thumb' });
-    const type = (mm.type || 'IMAGE').toUpperCase();
-    if (type === 'VIDEO') {
-      const v = h('video', { src: url, muted: true, playsinline: true, preload: 'metadata' });
-      t.appendChild(v);
-      t.appendChild(h('span', { style: { position: 'absolute', fontSize: '22px' } }, '▶'));
-      t.onclick = () => openMediaViewer(mm, api);
-    } else if (type === 'VOICE') {
-      t.style.aspectRatio = 'auto'; t.style.height = '44px';
-      t.appendChild(h('div', { style: { padding: '10px', textAlign: 'center', fontSize: '13px' } },
-        '▶ 语音 ' + Math.max(1, Math.round((mm.durationMs || 0) / 1000)) + '″'));
-      t.onclick = () => new Audio(url).play().catch(() => toast('播放失败'));
-    } else {
-      t.appendChild(h('img', { src: url, loading: 'lazy' }));
-      t.onclick = () => openMediaViewer(mm, api);
-    }
-    grid.appendChild(t);
-  });
+  (media || []).forEach(mm => grid.appendChild(buildMediaThumb(mm)));
   return grid;
 }
 
@@ -295,14 +319,15 @@ export function renderMomentDetail(params = {}) {
     try {
       const media = [];
       for (const p of pending) {
-        const info = await uploadMedia(api, p.blob, p.name || 'media', p.type);
-        media.push({ type: p.type, name: info.mediaUrl || info.fileName, fileName: info.fileName, fileSize: info.fileSize, durationMs: p.durationMs || 0 });
+        try {
+          const info = await uploadMedia(api, p.blob, p.name || 'media', p.type);
+          media.push({ type: p.type, name: info.mediaUrl || info.fileName, fileName: info.fileName, fileSize: info.fileSize, durationMs: p.durationMs || 0 });
+        } catch (e) { throw new Error('媒体上传失败：' + (e.message || '网络异常，请重试')); }
       }
-      const ok = await unit(() => api.commentMoment(m.id, { content, replyToId: contentInput._replyTo || null, media }));
-      if (ok) {
-        contentInput.value = ''; contentInput._replyTo = null; contentInput.placeholder = '评论或回复…';
-        pending.length = 0; drawPending(); loadComments(); toast('评论成功');
-      } else toast('评论失败，请重试');
+      // 不用 unit 吞错误：超时/失败的具体原因要透传到下面的 toast，用户才知道是网络问题
+      await api.commentMoment(m.id, { content, replyToId: contentInput._replyTo || null, media });
+      contentInput.value = ''; contentInput._replyTo = null; contentInput.placeholder = '评论或回复…';
+      pending.length = 0; drawPending(); loadComments(); toast('评论成功');
     } catch (e) { toast(e.message || '评论失败'); }
     finally { sendBtn.disabled = false; sendBtn.textContent = '发送'; }
   }
