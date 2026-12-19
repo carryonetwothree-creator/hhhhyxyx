@@ -75,6 +75,38 @@ export function renderCall(params = {}) {
     } catch (e) {}
   }
 
+  /** 远端音频播放元素：语音/视频通话统一用它播放音轨，避免只依赖 video 元素导致无声 */
+  function ensureRemoteAudio() {
+    let a = document.getElementById('remote-audio');
+    if (!a) {
+      a = document.createElement('audio');
+      a.id = 'remote-audio';
+      a.autoplay = true;
+      a.playsInline = true;
+      a.setAttribute('playsinline', '');
+      document.body.appendChild(a);
+    }
+    return a;
+  }
+
+  /** iOS Safari 自动播放常被拦：play() 失败时挂一次性用户手势重试 */
+  function tryPlay(el) {
+    if (!el) return;
+    let p;
+    try { p = el.play(); } catch (e) { return; }
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        const retry = () => {
+          try { el.play(); } catch (e) {}
+          document.removeEventListener('touchend', retry);
+          document.removeEventListener('click', retry);
+        };
+        document.addEventListener('touchend', retry, { once: true });
+        document.addEventListener('click', retry, { once: true });
+      });
+    }
+  }
+
   async function initPeer() {
     if (pc) return; // 防重复创建：answering 与 answer 回调可能并发进入
     await ensureIce();
@@ -88,12 +120,18 @@ export function renderCall(params = {}) {
       }
     };
     pc.ontrack = e => {
-      if (remoteVideo && e.streams && e.streams[0]) { remoteVideo.srcObject = e.streams[0]; }
-      else if (e.streams && e.streams[0]) {
-        // 语音通话：用隐藏 audio 播放远端流
-        let a = document.getElementById('remote-audio');
-        if (!a) { a = document.createElement('audio'); a.id = 'remote-audio'; a.autoplay = true; document.body.appendChild(a); }
-        a.srcObject = e.streams[0];
+      const track = e.track;
+      if (!track) return;
+      // 【关键修复】iOS Safari 的 e.streams 经常为空，不能依赖 e.streams[0]；
+      // 用 e.track 单独构造 MediaStream，音/视频分轨绑定，否则无声 + 视频黑屏。
+      const stream = new MediaStream([track]);
+      if (track.kind === 'audio') {
+        const a = ensureRemoteAudio();
+        a.srcObject = stream;
+        tryPlay(a);
+      } else if (track.kind === 'video' && remoteVideo) {
+        remoteVideo.srcObject = stream;
+        tryPlay(remoteVideo);
       }
       if (!established) { established = true; setStatus('通话中'); }
     };
@@ -240,6 +278,7 @@ export function renderCall(params = {}) {
       try { if (pc) pc.close(); } catch (e) {}
       if (localStream) localStream.getTracks().forEach(t => t.stop());
       store._callBusy = false;
+      const a = document.getElementById('remote-audio'); if (a) a.remove();
     }
   };
   return page;
