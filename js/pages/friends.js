@@ -97,6 +97,18 @@ export function renderFriends() {
   }
 
   function drawChats(body) {
+    // 群聊入口：安卓端消息页顶部有群聊图标，PWA 补齐，否则群聊页无任何入口
+    const groupEntry = h('div', { class: 'list-row' },
+      avatar('', '群', 44),
+      h('div', { class: 'list-main' },
+        h('div', { class: 'list-title' }, '群聊'),
+        h('div', { class: 'list-sub' }, '创建或加入群聊')
+      ),
+      h('span', { style: { color: 'var(--muted, #999)', fontSize: '18px' } }, '›')
+    );
+    groupEntry.addEventListener('click', () => router.navigate('groupList'));
+    body.appendChild(groupEntry);
+
     const convs = store.get('conversations') || [];
     const unread = store.get('unread') || {};
     if (!convs.length) { body.appendChild(empty('暂无会话，去好友列表发起聊天吧')); return; }
