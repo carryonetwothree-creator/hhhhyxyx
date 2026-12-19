@@ -19,36 +19,57 @@ export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
 let refreshingKicked = false;
 
+/** 普通请求超时（毫秒）：公网隧道偶发 20s+ 卡顿，超时后明确提示而非无限挂起 */
+const DEFAULT_TIMEOUT_MS = 30000;
+/** 文件上传超时：图片/语音在慢链路上需要更久 */
+const UPLOAD_TIMEOUT_MS = 90000;
+
 /**
  * 通用请求。method/path/body(可选)/opts(可选)
  * 返回 data；code!=0 抛 ApiError。
+ * 超时策略：keepalive（页面卸载通知）不设超时；上传 90s；其余 30s。
  */
 async function request(method, path, body, opts = {}) {
   const headers = { 'Accept': 'application/json' };
   if (Session.token) headers['Authorization'] = 'Bearer ' + Session.token;
   let payload;
+  const isUpload = body instanceof FormData;
   if (body !== undefined && body !== null) {
-    if (body instanceof FormData) {
+    if (isUpload) {
       payload = body; // 让浏览器自动加 boundary
     } else {
       headers['Content-Type'] = 'application/json';
       payload = JSON.stringify(body);
     }
   }
-  let resp;
+  // AbortController：同时兼顾"外部主动取消"与"超时自动取消"
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutMs = opts.keepalive ? 0 : (opts.timeout || (isUpload ? UPLOAD_TIMEOUT_MS : DEFAULT_TIMEOUT_MS));
+  const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : null;
+  const onExternalAbort = () => controller.abort();
+  if (opts.signal) {
+    if (opts.signal.aborted) controller.abort();
+    else opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  let resp, json;
   try {
     resp = await fetch(Config.getBaseUrl() + path.replace(/^\//, ''), {
       method, headers, body: payload,
-      signal: opts.signal,
+      signal: controller.signal,
       // 页面卸载/切后台时发退出通知：keepalive 让浏览器在页面销毁后仍把请求发出去
       keepalive: !!opts.keepalive
     });
+    try { json = await resp.json(); } catch (e) {
+      throw new ApiError(resp.status, '服务器返回异常(' + resp.status + ')');
+    }
   } catch (e) {
+    if (timedOut) throw new ApiError(-2, '连接超时，请检查网络后重试');
+    if (e instanceof ApiError) throw e;
     throw new ApiError(-1, '网络异常，请检查服务器地址与网络');
-  }
-  let json;
-  try { json = await resp.json(); } catch (e) {
-    throw new ApiError(resp.status, '服务器返回异常(' + resp.status + ')');
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (opts.signal) opts.signal.removeEventListener('abort', onExternalAbort);
   }
   if (resp.status === 401 || json.code === 401) {
     // token 失效：清会话并通知 UI 退回登录页（只触发一次）
