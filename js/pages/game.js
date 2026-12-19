@@ -583,6 +583,31 @@ export function renderTable(params = {}) {
   let speakOn = speakEnabled;     // 语音报牌开关
   let bgmOn = false;              // BGM 开关（默认关，用户可开）
   let quitGuard = false;          // 退出请求期间屏蔽推送，避免被拉回
+  let currentRoomNo = '';         // 当前房间号（load 后填入，供大退通知用）
+  let exitNotified = false;       // 大退通知只发一次，避免 pagehide/visibilitychange/服务端兜底重复处理
+  let backgroundTimer = null;     // 切后台宽限期计时器（60s）
+
+  /** 网页大退/切后台超时：通知服务端退出本场（座位转 AI）。用 keepalive 保证卸载后请求仍能发出 */
+  function notifyExitOnLeave() {
+    if (exitNotified || quitGuard) return;
+    const no = currentRoomNo || (state && state.roomNo);
+    if (!no) return;
+    exitNotified = true;
+    gameVoice.stop();
+    silent(() => api.leaveGameRoomBeacon(no));
+  }
+  /** 页面卸载/隐藏：立刻发一次（浏览器大退）；回前台在宽限期内取消 */
+  function onPageHide() { notifyExitOnLeave(); }
+  function onVisibility() {
+    if (document.hidden) {
+      if (!backgroundTimer) backgroundTimer = setTimeout(notifyExitOnLeave, 60_000);
+    } else {
+      if (backgroundTimer) { clearTimeout(backgroundTimer); backgroundTimer = null; }
+    }
+  }
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('beforeunload', onPageHide);
+  document.addEventListener('visibilitychange', onVisibility);
 
   // ===== 横屏生命周期：进入牌桌全屏铺满 + 尝试锁横屏 + 竖屏引导（iOS 不支持锁方向时兜底） =====
   document.body.classList.add('in-game');
@@ -596,6 +621,32 @@ export function renderTable(params = {}) {
   document.body.appendChild(rotateHint);
   try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
 
+  // ===== 沉浸式全屏：浏览器标签页打开时地址栏/标题栏会占约 1/3 屏幕，CSS 无法隐藏 =====
+  // 唯一可靠入口是浏览器全屏 API（需用户手势）。standalone(PWA) 模式下本来就没有浏览器栏，无需处理。
+  function isStandalone() {
+    return window.matchMedia && window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  }
+  function requestFullscreen() {
+    try {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen;
+      if (req) { const p = req.call(el); if (p && p.catch) p.catch(() => {}); }
+      // 全屏后再次尝试锁横屏
+      try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
+    } catch (e) {}
+    // 隐藏引导条
+    const tip = document.querySelector('.immerse-tip'); if (tip) tip.remove();
+  }
+  if (!isStandalone()) {
+    // 非 PWA 安装态：顶部加一条轻提示，点「全屏对局」隐藏浏览器栏（一次即可）
+    const immerseTip = h('div', { class: 'immerse-tip' },
+      h('span', {}, '浏览器栏占用屏幕？'),
+      h('button', { onclick: requestFullscreen }, '全屏对局'),
+      h('span', { class: 'it-close', onclick: e => e.target.parentNode.remove() }, '✕')
+    );
+    document.body.appendChild(immerseTip);
+  }
+
   let loadInflight = false, pendingLoad = false;
   async function load(playSound = true) {
     if (quitGuard) return;
@@ -606,6 +657,7 @@ export function renderTable(params = {}) {
       const s = await silent(() => api.gameRound(roundId));
       if (!s) { if (!state) page.appendChild(empty('获取牌局失败')); return; }
       state = s;
+      if (s.roomNo) currentRoomNo = s.roomNo;
       // 新一轮：自动进入
       if (s.nextRoundId && s.nextRoundId !== roundId) { router.replace('table', { roundId: s.nextRoundId }); return; }
       draw();
@@ -636,6 +688,11 @@ export function renderTable(params = {}) {
     if (!bgmOn) musicBtn.classList.add('off');
     const voiceChatBtn = h('button', { class: 'tbl-icon', title: '语音聊天', onclick: () => toggleMic() }, gameVoice.active ? '🎙' : '🎤');
     const chatBtn = h('button', { class: 'tbl-icon', title: '聊天', onclick: () => router.navigate('tableChat', { roundId }) }, '💬');
+    const fullBtn = h('button', { class: 'tbl-icon', title: '全屏对局', onclick: () => {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        try { (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}
+      } else requestFullscreen();
+    } }, '⛶');
     const quitBtn = h('button', { class: 'tbl-icon', title: '退出本场', onclick: () => confirmQuit() }, '↪');
     const dealerName = (s.players || []).find(p => p.seat === s.dealerSeat)?.nickname;
     const dealerText = '庄：' + (s.dealerSeat === me ? '我' : (dealerName || ('座位' + (s.dealerSeat + 1)))) + ((s.dealerStreak || 1) > 1 ? ' 连' + s.dealerStreak : '');
@@ -646,7 +703,7 @@ export function renderTable(params = {}) {
         h('div', { class: 'tt-line tt-sub' }, dealerText + ' · 牌墙 ' + (s.wallLeft || 0)),
         s.rulesDesc ? h('div', { class: 'tt-line tt-rules' }, s.rulesDesc) : null
       ),
-      h('div', { class: 'tt-icons' }, musicBtn, voiceChatBtn, chatBtn, quitBtn)
+      h('div', { class: 'tt-icons' }, musicBtn, voiceChatBtn, chatBtn, fullBtn, quitBtn)
     ));
 
     // 中央牌河：四家围绕（对齐安卓 CenterRiverBoard，按自己座位相对排布）
@@ -942,9 +999,20 @@ export function renderTable(params = {}) {
   page._cleanup = () => {
     clearInterval(polling); clearInterval(tickTimer);
     if (resultWaitTimer) { clearTimeout(resultWaitTimer); resultWaitTimer = null; }
-    // 退出牌桌：解除横屏引导层与全屏模式（WS 事件定时器等原有清理保持不动）
+    // 大退判定：移除生命周期监听、清后台宽限期计时器（正常退出走 confirmQuit，这里不重复发退出）
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('beforeunload', onPageHide);
+    document.removeEventListener('visibilitychange', onVisibility);
+    if (backgroundTimer) { clearTimeout(backgroundTimer); backgroundTimer = null; }
+    // 退出牌桌：解除横屏引导层、沉浸提示与全屏模式（WS 事件定时器等原有清理保持不动）
     document.body.classList.remove('in-game', 'rotate-dismissed');
     if (rotateHint.parentNode) rotateHint.parentNode.removeChild(rotateHint);
+    const immerseTip = document.querySelector('.immerse-tip'); if (immerseTip) immerseTip.remove();
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) {
+        (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      }
+    } catch (e) {}
     try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
     gameVoice.stop();
     gameSocket.listeners = gameSocket.listeners.filter(fn => fn !== onEvt);
