@@ -378,6 +378,16 @@ label.field{display:block;margin:12px 0 4px;font-size:13px;color:var(--text-soft
    与安卓横屏牌桌观感一致；竖屏显示旋转引导（iOS 无法强制锁方向，仅能引导）。 */
 body.in-game #app{max-width:none !important;margin:0 !important;box-shadow:none !important;overflow:hidden}
 body.in-game .game-table{width:100vw;height:100vh;height:100dvh;min-height:0;overflow:hidden}
+/* 全屏模式下用视口高度铺满（浏览器全屏时 dvh==视口高度） */
+body.in-game:fullscreen .game-table,body.in-game:-webkit-full-screen .game-table{height:100vh}
+/* 浏览器栏沉浸提示：非 PWA 安装态时显示，点击「全屏对局」隐藏浏览器栏 */
+.immerse-tip{position:fixed;top:0;left:0;right:0;z-index:390;display:flex;align-items:center;justify-content:center;gap:12px;
+  padding:6px 12px calc(6px + var(--safe-top,0px));font-size:12px;color:#fff;background:rgba(20,60,42,.92)}
+.immerse-tip button{border:none;border-radius:16px;background:#FFD54F;color:#3a2a00;font-size:12px;font-weight:800;
+  padding:5px 14px;font-family:inherit;cursor:pointer}
+.immerse-tip .it-close{margin-left:auto;cursor:pointer;font-size:14px;opacity:.8;padding:0 4px}
+/* 有沉浸提示条时把牌桌顶栏下移，避免被遮挡 */
+body.in-game:has(.immerse-tip) .table-top{padding-top:calc(30px + var(--safe-top,0px))}
 
 /* 竖屏引导层：仅牌桌模式下竖屏显示，提供"仍要竖屏游玩"出口，不强制锁死 */
 .rotate-hint{display:none}
