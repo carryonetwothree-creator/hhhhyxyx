@@ -39,7 +39,9 @@ async function request(method, path, body, opts = {}) {
   try {
     resp = await fetch(Config.getBaseUrl() + path.replace(/^\//, ''), {
       method, headers, body: payload,
-      signal: opts.signal
+      signal: opts.signal,
+      // 页面卸载/切后台时发退出通知：keepalive 让浏览器在页面销毁后仍把请求发出去
+      keepalive: !!opts.keepalive
     });
   } catch (e) {
     throw new ApiError(-1, '网络异常，请检查服务器地址与网络');
@@ -147,6 +149,8 @@ export const api = {
   gameRoom: no => get('api/game/room/' + encodeURIComponent(no)),
   joinGameRoom: no => post('api/game/room/' + encodeURIComponent(no) + '/join'),
   leaveGameRoom: no => post('api/game/room/' + encodeURIComponent(no) + '/leave'),
+  /** 页面卸载/大退时用 keepalive 通知离开房间（对局中转 AI），避免请求被浏览器取消 */
+  leaveGameRoomBeacon: no => post('api/game/room/' + encodeURIComponent(no) + '/leave', undefined, { keepalive: true }),
   dissolveGameRoom: no => post('api/game/room/' + encodeURIComponent(no) + '/dissolve'),
   inviteGameFriend: (no, b) => post('api/game/room/' + encodeURIComponent(no) + '/invite', b),
   readyGameRoom: (no, b) => post('api/game/room/' + encodeURIComponent(no) + '/ready', b),
