@@ -20,9 +20,17 @@ import { store } from '../store.js';
 // 一端 WiFi）的对称 NAT，会停在"正在呼叫/正在连接"而拨不通。补上公共 TURN 中继兜底；
 // 后端配置了专属 TURN 时会被 ensureIce() 覆盖为更高优先级的中继。
 const ICE_FALLBACK = [
-  { urls: ['stun:stun.miwifi.com:3478', 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: ['stun:stun.miwifi.com:3478', 'stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.qq.com:3478'] },
   {
-    urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443?transport=tcp'],
+    // 同一 TURN 列出 UDP/TCP/TLS 多种传输：受限网络常封 UDP，443 TLS 通常仍能通。
+    // 某一条不可用时浏览器会自动尝试下一条，不会被单点故障卡住。
+    urls: [
+      'turn:openrelay.metered.ca:80',
+      'turn:openrelay.metered.ca:443',
+      'turn:openrelay.metered.ca:80?transport=tcp',
+      'turn:openrelay.metered.ca:443?transport=tcp',
+      'turns:openrelay.metered.ca:443?transport=tcp'
+    ],
     username: 'openrelayproject',
     credential: 'openrelayproject'
   }
