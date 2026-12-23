@@ -1,11 +1,11 @@
 {
-    "versionCode":  19,
-    "versionName":  "2.1.5",
+    "versionCode":  20,
+    "versionName":  "2.1.6",
     "apkUrl":  "https://sirenkongjian.dpdns.org/apk/private-space.apk",
-    "apkUrlBackup":  "https://github.com/carryonetwothree-creator/hhhhyxyx/releases/download/v2.1.5/private-space.apk",
+    "apkUrlBackup":  "https://github.com/carryonetwothree-creator/hhhhyxyx/releases/download/v2.1.6/private-space.apk",
     "size":  72211204,
-    "md5":  "3b22f20de45999c6cf7a88816d0cc86b",
-    "changelog":  "2.1.5：慢链路上请求超时明确提示、点赞乐观更新不吞错、动态图片加载失败可点击重试；双端通话增加TURN多传输冗余提升接通率",
+    "md5":  "7c8f2a5750f3bea7aa77313d73d409ca",
+    "changelog":  "2.1.6：安卓动态点赞乐观更新+失败提示、PWA评论加载失败重试、版本清单路径加固",
     "force":  true,
-    "publishedAt":  "2026-12-19 16:42:33"
+    "publishedAt":  "2026-12-23 18:12:36"
 }
