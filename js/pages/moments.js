@@ -4,7 +4,7 @@
  *       媒体点击才入内存查看(不落盘)。
  */
 import { h, avatar, clear, toast, header, timePart, actionSheet, confirmBox, loading, empty } from '../ui.js';
-import { api, unit, silent } from '../api.js';
+import { api, unit } from '../api.js';
 import { Session } from '../config.js';
 import { router } from '../router.js';
 import { compressImage, prepareVideo, uploadMedia, VoiceRecorder, openMediaViewer } from '../media.js';
@@ -291,7 +291,18 @@ export function renderMomentDetail(params = {}) {
 
   async function loadComments() {
     clear(commentsBox);
-    const list = await silent(() => api.momentComments(m.id)) || [];
+    // 区分"请求失败"和"真的没有评论"：慢链路上 silent 吞错会误报"暂无评论"
+    let list;
+    try { list = await api.momentComments(m.id); }
+    catch (e) {
+      commentsBox.appendChild(h('div', { class: 'empty-state' },
+        h('div', { class: 'empty-emoji' }, '⚠️'),
+        h('p', {}, '评论加载失败，请检查网络后重试'),
+        h('button', { class: 'btn primary', style: { marginTop: '10px' }, onclick: () => loadComments() }, '重新加载')
+      ));
+      return;
+    }
+    if (!Array.isArray(list)) list = [];
     if (!list.length) commentsBox.appendChild(empty('暂无评论'));
     list.forEach(c => {
       const main = h('div', { class: 'list-main' },
